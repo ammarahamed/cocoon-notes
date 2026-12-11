@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { background: transparent; overflow: hidden; user-select: none; }
+  .pill { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%) scale(.9); opacity: 0; transition: opacity .12s, transform .12s;
+    display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 14px; border-radius: 999px; background: #0a0a0a; color: #fff;
+    box-shadow: 0 8px 28px rgba(0,0,0,.28), 0 0 0 1px rgba(255,255,255,.08) inset; min-width: 150px; }
+  .pill.on { opacity: 1; transform: translateX(-50%) scale(1); }
+  .bars { display: flex; align-items: center; gap: 3px; height: 22px; }
+  .bars i { width: 3px; height: 4px; border-radius: 2px; background: var(--green); transition: height .08s; }
+  .label { font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+  .label small { color: #9a9a95; font-weight: 500; margin-left: 4px; }
+  .x { width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(255,255,255,.1); color: #fff; display: grid; place-items: center; }
+  .x:hover { background: rgba(255,255,255,.2); }
+  .pill.busy .bars { display: none; }
+  .pill.err { background: #3a0d0f; }
+</style>
+</head>
+<body>
+  <div class="pill" id="pill">
+    <div class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <span class="spin hidden" id="spin" style="color:#1dda63"></span>
+    <span class="label" id="label">Listening</span>
+    <button class="x" id="x" title="Cancel (Esc)">✕</button>
+  </div>
+  <script type="module" src="pill.js"></script>
+</body>
+</html>

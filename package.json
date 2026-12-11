@@ -1,0 +1,131 @@
+{
+  "name": "cocoon-notes",
+  "productName": "Cocoon Notes",
+  "version": "1.0.0",
+  "description": "Bot-free AI meeting notes and dictation that understand English, Sinhala, Tamil and the mix. By Cocoon (mycocoon.life).",
+  "homepage": "https://mycocoon.life/notes-app",
+  "author": {
+    "name": "Cocoon",
+    "url": "https://mycocoon.life"
+  },
+  "license": "MIT",
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "postinstall": "node scripts/vendor.mjs",
+    "start": "electron .",
+    "check": "node scripts/check.mjs",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "@huggingface/transformers": "^4.3.2",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ammarahamed/cocoon-notes.git"
+  },
+  "keywords": [
+    "meeting notes",
+    "notetaker",
+    "dictation",
+    "speech to text",
+    "sinhala",
+    "tamil",
+    "singlish",
+    "tanglish",
+    "electron",
+    "whisper",
+    "claude",
+    "gemini"
+  ],
+  "build": {
+    "appId": "life.mycocoon.notes",
+    "productName": "Cocoon Notes",
+    "copyright": "© 2026 Cocoon (mycocoon.life). MIT licence.",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "build/tray*.png",
+      "LICENSE",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/uiohook-napi/**"
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Cocoon Notes listens to your microphone while you take meeting notes or dictate.",
+        "NSAudioCaptureUsageDescription": "Cocoon Notes hears the other side of your call through the computer’s sound, so no bot has to join the meeting.",
+        "NSScreenCaptureUsageDescription": "Cocoon Notes captures the computer’s sound and, when you ask, screenshots of the call.",
+        "NSAppleEventsUsageDescription": "Cocoon Notes types your dictation into the app you are using.",
+        "LSUIElement": false
+      },
+      "artifactName": "Cocoon-Notes-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "Cocoon Notes ${version}",
+      "artifactName": "Cocoon-Notes-${version}-mac-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Cocoon-Notes-${version}-windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Cocoon Notes"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "Office"
+    }
+  }
+}

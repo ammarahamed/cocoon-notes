@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' app: data: blob:; media-src 'self' blob:">
+<title>Cocoon Notes · Meeting</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<div class="shell" id="shell">
+  <header class="top" id="top">
+    <div class="wordmark">cocoon<span class="dot">.</span><span class="prod">notes</span></div>
+    <span class="status" id="status"><i></i><b id="clock">00:00</b></span>
+    <div class="grow"></div>
+    <button class="icon-btn" id="collapseBtn" title="Shrink to a small bar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+    <button class="icon-btn" id="homeBtn" title="Open Cocoon Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    <button class="icon-btn" id="closeBtn" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </header>
+
+  <!-- collapsed bar -->
+  <div class="mini" id="mini">
+    <span class="status"><i></i><b id="miniClock">00:00</b></span>
+    <span class="mini-title grow" id="miniTitle">Taking notes</span>
+    <button class="icon-btn" id="expandBtn" title="Open the panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 4h12v12M20 4L9 15"/></svg></button>
+  </div>
+
+  <div class="main" id="main">
+    <div class="meta">
+      <input id="title" class="title-input" placeholder="Meeting title" maxlength="140" spellcheck="false">
+      <div class="row meters">
+        <div class="meter" title="Your microphone"><span>Me</span><div class="bar"><i id="meMeter"></i></div></div>
+        <div class="meter" title="The computer's sound: everyone else on the call"><span>Them</span><div class="bar"><i id="themMeter"></i></div></div>
+        <select id="lang" class="mini-select" title="Language spoken">
+          <option value="mix">Mixed</option><option value="en">English</option><option value="si">සිංහල</option><option value="ta">தமிழ்</option>
+        </select>
+      </div>
+      <div class="alert hidden" id="alert"></div>
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="live" class="on">Live</button>
+      <button data-tab="ask">Ask</button>
+      <button data-tab="notes">Notes</button>
+    </nav>
+
+    <!-- LIVE -->
+    <section class="tab live on" data-pane="live">
+      <div class="twrap">
+      <div class="transcript" id="transcript">
+        <div class="empty" id="empty">
+          <b>Listening.</b> What you say and what the call says appear here, in Sinhala, Tamil, English or the mix.
+          <button class="btn sm" id="consentBtn">Copy a consent message</button>
+        </div>
+      </div>
+      <div class="jump hidden" id="jump">↓ Latest</div>
+      </div>
+      <div class="pad">
+        <div class="row pad-head">
+          <span class="eyebrow">My notes</span>
+          <div class="grow"></div>
+          <button class="btn ghost sm" id="markBtn" title="Insert the time (⌘/Ctrl+Enter)">⏱ Mark time</button>
+        </div>
+        <textarea id="myNotes" placeholder="Type anything that matters to you. Your notes steer the AI notes: every point here ends up in them." spellcheck="true"></textarea>
+      </div>
+      <div class="shots" id="shotsRow">
+        <button class="btn sm" id="shotBtn" title="Screenshot the call (⌘/Ctrl+Shift+2)">📷 Screenshot</button>
+        <label class="row auto" title="Take a screenshot whenever the shared screen changes"><span class="toggle"><input type="checkbox" id="autoShots"><i></i></span><span class="hint">Auto</span></label>
+        <div class="strip grow" id="strip"></div>
+      </div>
+    </section>
+
+    <!-- ASK -->
+    <section class="tab ask" data-pane="ask">
+      <div class="chips" id="chips">
+        <button>What did I miss?</button>
+        <button>Action items so far</button>
+        <button>What should I ask next?</button>
+        <button>Summarise the last 5 minutes</button>
+        <button>What numbers were mentioned?</button>
+      </div>
+      <div class="answers" id="answers"></div>
+      <form class="askbar" id="askForm">
+        <input id="askInput" placeholder="Ask about this meeting…" autocomplete="off">
+        <button class="btn primary sm" type="submit">Ask</button>
+      </form>
+    </section>
+
+    <!-- NOTES -->
+    <section class="tab notes-tab" data-pane="notes">
+      <div class="row notes-bar">
+        <select id="template" class="grow"></select>
+        <button class="btn primary sm" id="writeBtn">Write notes</button>
+      </div>
+      <div class="notes-wrap">
+        <div class="notes" id="notesView"><p class="hint">When the meeting ends, your notes are written here in the template you pick. You can also write them now from what has been said so far.</p></div>
+        <textarea id="notesEdit" class="hidden" spellcheck="true"></textarea>
+      </div>
+      <div class="row notes-actions hidden" id="notesActions">
+        <button class="btn sm" id="copyBtn">Copy</button>
+        <button class="btn sm" id="docxBtn">Word</button>
+        <button class="btn sm" id="mdBtn">Markdown</button>
+        <button class="btn ghost sm" id="editBtn">Edit</button>
+        <div class="grow"></div>
+        <button class="btn ghost sm" id="folderBtn" title="Show the files">Files</button>
+      </div>
+    </section>
+
+    <footer class="foot" id="foot">
+      <button class="btn" id="pauseBtn">Pause</button>
+      <button class="btn green grow" id="stopBtn">Stop &amp; write notes</button>
+    </footer>
+  </div>
+
+  <div class="modal hidden" id="modal">
+    <div class="sheet">
+      <b>Stop taking notes?</b>
+      <p class="hint">Your notes will be written from everything heard so far.</p>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="keepBtn">Keep going</button>
+        <button class="btn green grow" id="stopNowBtn">Stop &amp; write notes</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="../shared/notetaker-kit.js"></script>
+<script type="module" src="panel.js"></script>
+</body>
+</html>

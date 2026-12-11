@@ -1,0 +1,46 @@
+/* The only bridge between the windows and the main process. Windows get
+ * these calls and nothing else: no Node, no file system, no keys. */
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (ch) => (arg) => ipcRenderer.invoke(ch, arg);
+const on = (ch) => (fn) => {
+  const h = (_, data) => fn(data);
+  ipcRenderer.on(ch, h);
+  return () => ipcRenderer.removeListener(ch, h);
+};
+
+contextBridge.exposeInMainWorld('cocoon', {
+  settings: { get: invoke('settings:get'), set: invoke('settings:set'), onChange: on('settings:changed') },
+  keys: { status: invoke('keys:status'), set: (name, value) => ipcRenderer.invoke('keys:set', { name, value }), test: invoke('keys:test') },
+  account: { signup: invoke('cocoon:signup'), verify: invoke('cocoon:verify') },
+  templates: { list: invoke('templates:list') },
+  meeting: {
+    start: invoke('meeting:start'), current: invoke('meeting:current'), end: invoke('meeting:end'),
+    hear: invoke('meeting:hear'), lines: invoke('meeting:lines'), update: invoke('meeting:update'),
+    myNotes: invoke('meeting:myNotes'), shot: invoke('meeting:shot'), shotUse: invoke('meeting:shotUse'),
+    notes: invoke('meeting:notes'), ask: invoke('meeting:ask'), saveNotes: invoke('meeting:saveNotes'),
+    get: invoke('meeting:get'), remove: invoke('meeting:remove'), reveal: invoke('meeting:reveal'),
+    onBegin: on('meeting:begin'), onShot: on('meeting:shot'), onState: on('meeting:state'),
+  },
+  meetings: { list: invoke('meetings:list'), openFolder: invoke('meetings:openFolder'), chooseFolder: invoke('meetings:chooseFolder'), onChange: on('meetings:changed') },
+  panel: { collapse: invoke('panel:collapse'), close: invoke('panel:close'), openHome: invoke('panel:openHome'), onConfirmClose: on('panel:confirm-close') },
+  dict: {
+    audio: invoke('dict:audio'), cancelled: () => ipcRenderer.send('dict:cancelled'),
+    onStart: on('dict:start'), onStop: on('dict:stop'), onCancel: on('dict:cancel'), onHandsFree: on('dict:handsfree'), onHistory: on('dict:history'),
+  },
+  models: {
+    ollamaStatus: invoke('ollama:status'), ollamaPull: invoke('ollama:pull'),
+    whisperDownload: invoke('whisper:download'), whisperRemove: invoke('whisper:remove'), onProgress: on('models:progress'),
+  },
+  engine: {
+    onCall: on('engine:call'),
+    reply: (msg) => ipcRenderer.send('engine:reply', msg),
+    progress: (data) => ipcRenderer.send('engine:progress', data),
+    ready: () => ipcRenderer.send('engine:ready'),
+  },
+  home: { onNavigate: on('home:navigate') },
+  file: { save: invoke('file:save') },
+  link: { open: invoke('link:open') },
+  perms: { get: invoke('perms:get'), ask: invoke('perms:ask') },
+  hotkeys: { apply: invoke('hotkeys:apply') },
+});

@@ -1,0 +1,645 @@
+/* Cocoon Notes: the main process.
+ *
+ * Four windows:
+ *   home    meetings library, dictation, templates, models, settings
+ *   panel   the side panel that sits next to a call: live transcript, your
+ *           notes, screenshots, questions. No bot joins the meeting: it hears
+ *           your microphone and the computer's own sound.
+ *   pill    the small dictation overlay at the bottom of the screen
+ *   engine  hidden; runs Whisper on this computer when a local model is used
+ */
+import { app, BrowserWindow, ipcMain, protocol, net, session, desktopCapturer, screen, shell, dialog,
+  Tray, Menu, nativeImage, Notification, systemPreferences, globalShortcut } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { getSettings, setSettings, setKey, keyStatus } from './store.js';
+import * as engines from './engines.js';
+import * as lib from './library.js';
+import * as sys from './system.js';
+import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable } from './hotkeys.js';
+import { NOTE_TEMPLATES } from '../shared/_notetaker_templates.js';
+
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const isMac = process.platform === 'darwin';
+
+/* ── before ready: system-audio capture, the app:// scheme, one instance ── */
+{
+  /* Chromium can hand a screen-share request the whole computer's sound
+     ("loopback") on Mac and Linux behind these flags; Windows does it as is.
+     Same switches as the electron-audio-loopback package (MIT). */
+  const key = 'enable-features';
+  const other = (app.commandLine.getSwitchValue(key) || '').split(',').filter(Boolean);
+  if (app.commandLine.hasSwitch(key)) app.commandLine.removeSwitch(key);
+  app.commandLine.appendSwitch(key, ['PulseaudioLoopbackForScreenShare', 'MacLoopbackAudioForScreenShare',
+    'MacSckSystemAudioLoopbackOverride', ...other].join(','));
+}
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
+/* COCOON_NOTES_DATA points tests (or a second profile) at another folder. */
+if (process.env.COCOON_NOTES_DATA) app.setPath('userData', process.env.COCOON_NOTES_DATA);
+if (!app.requestSingleInstanceLock()) app.quit();
+app.setName('Cocoon Notes');
+
+/* ── state ── */
+const win = { home: null, panel: null, pill: null, engine: null };
+let tray = null;
+let meeting = null;            // { id, started, lang, template, title }
+let dictation = { mode: 'dictate', selected: '', app: '', startedAt: 0 };
+let meetingAskedFor = '';      // the call we already offered to take notes for
+let quitting = false;
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+
+function serve(rootDir, rel, extraHeaders = {}) {
+  const file = path.resolve(rootDir, '.' + path.sep + rel);
+  if (!file.startsWith(path.resolve(rootDir) + path.sep)) return new Response('Not found', { status: 404 });
+  try {
+    const body = fs.readFileSync(file);
+    return new Response(body, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', ...extraHeaders } });
+  } catch { return new Response('Not found', { status: 404 }); }
+}
+
+function registerProtocol() {
+  /* app://ui/…        the app's own files (src/)
+     app://meetings/…  screenshots in the user's meetings folder */
+  protocol.handle('app', (req) => {
+    const u = new URL(req.url);
+    const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+    if (u.host === 'meetings') return serve(getSettings().meetingsDir, rel);
+    if (u.host === 'ui') {
+      /* The engine page needs cross-origin isolation for multi-threaded wasm. */
+      const iso = /engine\.html$/.test(rel) ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } : {};
+      return serve(SRC, rel, iso);
+    }
+    return new Response('Not found', { status: 404 });
+  });
+}
+const ui = (page) => 'app://ui/renderer/' + page;
+
+function send(w, channel, data) { if (w && !w.isDestroyed()) w.webContents.send(channel, data); }
+function broadcast(channel, data) { for (const w of [win.home, win.panel, win.pill]) send(w, channel, data); }
+
+function baseWebPrefs(extra = {}) {
+  return { preload: path.join(SRC, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, ...extra };
+}
+
+/* ── windows ── */
+function createHome() {
+  if (win.home && !win.home.isDestroyed()) { win.home.show(); win.home.focus(); return win.home; }
+  win.home = new BrowserWindow({
+    width: 1120, height: 760, minWidth: 860, minHeight: 560, show: false, title: 'Cocoon Notes',
+    backgroundColor: '#f8f8f6', titleBarStyle: isMac ? 'hiddenInset' : 'default', trafficLightPosition: { x: 16, y: 18 },
+    icon: path.join(SRC, '..', 'build', 'icon.png'), webPreferences: baseWebPrefs(),
+  });
+  win.home.loadURL(ui('home.html'));
+  win.home.once('ready-to-show', () => win.home.show());
+  win.home.on('close', (e) => {
+    /* Closing the window keeps the app in the menu bar / tray, where the
+       dictation keys and meeting detection keep working. */
+    if (!quitting) { e.preventDefault(); win.home.hide(); }
+  });
+  return win.home;
+}
+
+function panelBounds(collapsed) {
+  const s = getSettings();
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const w = collapsed ? 248 : 400;
+  const h = collapsed ? 52 : Math.min(d.height - 24, 980);
+  const x = s.panelSide === 'left' ? d.x + 12 : d.x + d.width - w - 12;
+  const y = collapsed ? d.y + Math.round(d.height * 0.18) : d.y + 12;
+  return { x, y, width: w, height: h };
+}
+
+function createPanel() {
+  if (win.panel && !win.panel.isDestroyed()) { win.panel.show(); return win.panel; }
+  const s = getSettings();
+  win.panel = new BrowserWindow({
+    ...panelBounds(false), minWidth: 320, minHeight: 360, frame: false, show: false, title: 'Cocoon Notes · Meeting',
+    transparent: false, backgroundColor: '#ffffff', resizable: true, maximizable: false, fullscreenable: false,
+    alwaysOnTop: !!s.panelPinned, skipTaskbar: false, roundedCorners: true, hasShadow: true,
+    webPreferences: baseWebPrefs({ backgroundThrottling: false }),
+  });
+  if (s.panelPinned) win.panel.setAlwaysOnTop(true, 'floating');
+  win.panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  /* Keep the panel out of screen shares and recordings (and out of our own
+     screenshots). The other side never sees it. */
+  win.panel.setContentProtection(!!s.hideFromShare);
+  win.panel.loadURL(ui('panel.html'));
+  win.panel.once('ready-to-show', () => win.panel.showInactive());
+  win.panel.on('close', (e) => {
+    if (meeting && !quitting) { e.preventDefault(); send(win.panel, 'panel:confirm-close'); }
+  });
+  win.panel.on('closed', () => { win.panel = null; });
+  return win.panel;
+}
+
+function createPill() {
+  if (win.pill && !win.pill.isDestroyed()) return win.pill;
+  win.pill = new BrowserWindow({
+    width: 260, height: 64, frame: false, transparent: true, resizable: false, movable: false, show: false,
+    focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, fullscreenable: false,
+    webPreferences: baseWebPrefs({ backgroundThrottling: false }),
+  });
+  win.pill.setAlwaysOnTop(true, 'screen-saver');
+  win.pill.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.pill.setContentProtection(true);
+  win.pill.loadURL(ui('pill.html'));
+  win.pill.on('closed', () => { win.pill = null; });
+  return win.pill;
+}
+function placePill() {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  win.pill.setBounds({ x: Math.round(d.x + d.width / 2 - 130), y: d.y + d.height - 64 - 28, width: 260, height: 64 });
+}
+
+/* Local Whisper runs in a hidden window (WebGPU when there is one, else wasm). */
+let engineReady = null;
+const enginePending = new Map();
+let engineSeq = 0;
+function engineWindow() {
+  if (win.engine && !win.engine.isDestroyed()) return engineReady;
+  win.engine = new BrowserWindow({ show: false, webPreferences: baseWebPrefs({ backgroundThrottling: false }) });
+  engineReady = new Promise((resolve) => ipcMain.once('engine:ready', () => resolve()));
+  win.engine.loadURL(ui('engine.html'));
+  win.engine.on('closed', () => { win.engine = null; for (const p of enginePending.values()) p.reject(new Error('engine closed')); enginePending.clear(); });
+  return engineReady;
+}
+function engineCall(type, payload, transfer) {
+  return new Promise(async (resolve, reject) => {
+    await engineWindow();
+    const id = ++engineSeq;
+    enginePending.set(id, { resolve, reject });
+    win.engine.webContents.send('engine:call', { id, type, ...payload });
+  });
+}
+ipcMain.on('engine:reply', (_, { id, ok, result, error }) => {
+  const p = enginePending.get(id);
+  if (!p) return;
+  enginePending.delete(id);
+  ok ? p.resolve(result) : p.reject(new Error(error || 'engine error'));
+});
+ipcMain.on('engine:progress', (_, data) => broadcast('models:progress', { kind: 'whisper', ...data }));
+
+engines.setLocalHear(async (wavBuf, lang) => {
+  const s = getSettings();
+  return engineCall('hear', { model: s.whisperModel, wav: new Uint8Array(wavBuf), lang });
+});
+
+/* ── tray ── */
+function trayIcon() {
+  const file = path.join(SRC, '..', 'build', isMac ? 'trayTemplate.png' : 'tray.png');
+  const img = fs.existsSync(file) ? nativeImage.createFromPath(file) : nativeImage.createEmpty();
+  if (isMac) img.setTemplateImage(true);
+  return img;
+}
+function updateTray() {
+  if (!tray) return;
+  const s = getSettings();
+  tray.setToolTip(meeting ? 'Cocoon Notes: taking notes' : 'Cocoon Notes');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    meeting
+      ? { label: 'Show meeting panel', click: () => createPanel() }
+      : { label: 'Start meeting notes', accelerator: s.hotkeys.panel, click: () => tryStart({}) },
+    { label: 'Open Cocoon Notes', click: () => createHome() },
+    { type: 'separator' },
+    { label: 'Dictation', type: 'checkbox', checked: s.dictation.enabled, click: (m) => { setSettings({ dictation: { enabled: m.checked } }); applyHotkeys(); } },
+    { type: 'separator' },
+    { label: 'Quit Cocoon Notes', accelerator: 'CommandOrControl+Q', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+
+/* ── meetings ── */
+async function startMeeting({ title, lang, template }) {
+  const s = getSettings();
+  if (meeting) { createPanel(); return meeting; }
+  /* Cocoon Cloud counts each meeting as one of the day's free sessions. */
+  if (s.hear === 'cocoon' || s.write === 'cocoon') {
+    try { await engines.cocoon('start', {}); } catch (e) {
+      createHome();
+      send(win.home, 'home:navigate', { view: 'models', message: e.message });
+      throw e;
+    }
+  }
+  const m = lib.create({ title: title || '', lang: lang || s.lang, template: template || s.template });
+  meeting = { id: m.id, started: Date.now(), lang: m.lang, template: m.template, title: m.title, shots: 0, autoShot: null };
+  createPanel();
+  send(win.panel, 'meeting:begin', meeting);
+  broadcast('meeting:state', { active: true, id: meeting.id });
+  if (s.autoShots) startAutoShots();
+  updateTray();
+  return meeting;
+}
+
+const tryStart = (o) => startMeeting(o).catch(() => {});
+
+async function endMeeting() {
+  if (!meeting) return null;
+  const id = meeting.id;
+  stopAutoShots();
+  const duration = Math.round((Date.now() - meeting.started) / 1000);
+  lib.update(id, { ended: new Date().toISOString(), duration });
+  meeting = null;
+  broadcast('meeting:state', { active: false, id });
+  updateTray();
+  return { id, duration };
+}
+
+/* Screenshots of the call: the meeting app's window if one is open, else the
+   screen the panel is on. They stay on this computer and only go to the
+   notes model when "use screenshots in notes" is on. */
+const MEETING_WINDOW = /zoom|meet|teams|webex|whereby|slack|huddle|facetime|skype|jitsi|around|gather|discord/i;
+async function captureFrame(size) {
+  const sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: size, fetchWindowIcons: false });
+  const mine = /cocoon notes/i;
+  const s = getSettings();
+  let pick = null;
+  if (s.shotTarget && s.shotTarget !== 'auto' && s.shotTarget !== 'screen') pick = sources.find((x) => x.id === s.shotTarget);
+  if (!pick && s.shotTarget !== 'screen') pick = sources.find((x) => x.id.startsWith('window:') && MEETING_WINDOW.test(x.name) && !mine.test(x.name) && !x.thumbnail.isEmpty());
+  if (!pick) {
+    const display = win.panel ? screen.getDisplayMatching(win.panel.getBounds()) : screen.getPrimaryDisplay();
+    pick = sources.find((x) => x.id.startsWith('screen:') && String(x.display_id) === String(display.id)) || sources.find((x) => x.id.startsWith('screen:'));
+  }
+  if (!pick || pick.thumbnail.isEmpty()) throw new Error(isMac && systemPreferences.getMediaAccessStatus('screen') !== 'granted'
+    ? 'Screenshots need the Screen Recording permission (System Settings › Privacy & Security).' : 'Nothing to capture.');
+  return { image: pick.thumbnail, name: pick.name };
+}
+
+async function takeShot(reason = 'manual') {
+  if (!meeting) throw new Error('No meeting running.');
+  const { image, name } = await captureFrame({ width: 1600, height: 1000 });
+  const t = Math.round((Date.now() - meeting.started) / 1000);
+  const shot = lib.addShot(meeting.id, image.toJPEG(72), t, { source: name, reason });
+  meeting.shots++;
+  const out = { ...shot, url: 'app://meetings/' + encodeURIComponent(meeting.id) + '/' + shot.file };
+  send(win.panel, 'meeting:shot', out);
+  return out;
+}
+
+/* Auto-capture: a tiny frame every 8 s; when the picture changes enough (a
+   new slide, a shared screen), keep a full one. At most one per 20 s. */
+function signature(img) {
+  const bmp = img.resize({ width: 48, height: 30, quality: 'good' }).toBitmap();
+  const g = new Uint8Array(48 * 30);
+  for (let i = 0; i < g.length; i++) g[i] = (bmp[i * 4] + bmp[i * 4 + 1] + bmp[i * 4 + 2]) / 3;
+  return g;
+}
+function startAutoShots() {
+  stopAutoShots();
+  let last = null, lastKept = 0;
+  meeting.autoShot = setInterval(async () => {
+    if (!meeting || meeting.shots >= 80) return;
+    try {
+      const { image } = await captureFrame({ width: 320, height: 200 });
+      const sig = signature(image);
+      if (last) {
+        let diff = 0;
+        for (let i = 0; i < sig.length; i++) diff += Math.abs(sig[i] - last[i]);
+        diff /= sig.length;
+        if (diff > 9 && Date.now() - lastKept > 20_000) { lastKept = Date.now(); await takeShot('auto'); }
+      }
+      last = sig;
+    } catch { /* permission missing or nothing to capture: try again later */ }
+  }, 8000);
+}
+function stopAutoShots() { if (meeting && meeting.autoShot) { clearInterval(meeting.autoShot); meeting.autoShot = null; } }
+
+/* Offer to take notes when a Zoom call starts. */
+setInterval(async () => {
+  const s = getSettings();
+  if (!s.detectMeetings || meeting || !app.isReady()) return;
+  const live = await sys.meetingRunning();
+  if (!live) { meetingAskedFor = ''; return; }
+  if (meetingAskedFor === live) return;
+  meetingAskedFor = live;
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: live + ' call started', body: 'Take notes with Cocoon Notes? Nothing joins the call.', silent: true });
+  n.on('click', () => tryStart({ title: live + ' call' }));
+  n.show();
+}, 5000);
+
+/* ── dictation ── */
+async function dictationStart(mode) {
+  const s = getSettings();
+  if (!s.dictation.enabled) return;
+  dictation = { mode, selected: '', app: '', startedAt: Date.now() };
+  createPill();
+  placePill();
+  win.pill.showInactive();
+  send(win.pill, 'dict:start', { mode });
+  /* What app we're typing into (for the writing style), and in edit mode the
+     selected text, read before anything else takes the focus. */
+  sys.frontApp().then((n) => { dictation.app = n; });
+  if (mode === 'edit') dictation.selected = await sys.copySelection();
+}
+function dictationStop() { send(win.pill, 'dict:stop'); }
+function dictationCancel() { send(win.pill, 'dict:cancel'); setTimeout(() => win.pill && win.pill.hide(), 250); }
+
+function applySnippets(text, snippets) {
+  let out = text;
+  for (const line of String(snippets || '').split('\n')) {
+    const m = line.split(/\s*=>\s*/);
+    if (m.length !== 2 || !m[0].trim()) continue;
+    const re = new RegExp('\\b' + m[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b[.!]?', 'gi');
+    out = out.replace(re, m[1].trim());
+  }
+  return out;
+}
+
+ipcMain.handle('dict:audio', async (_, { wavs, seconds }) => {
+  const s = getSettings();
+  const d = s.dictation;
+  const lang = d.lang === 'auto' ? s.lang : d.lang;
+  const editing = dictation.mode === 'edit' && dictation.selected.trim();
+  const style = d.style === 'auto' ? sys.styleForApp(dictation.app) : d.style;
+  const t0 = Date.now();
+  try {
+    if (seconds < 0.4) return { ok: false, error: 'too_short' };
+    /* English dictation can be tidied in the same call by Gemini Transcribe 1
+       (smart mode), and a spoken edit applied to the selection. */
+    const parts = Array.isArray(wavs) ? wavs.slice(0, 8) : [];
+    const smartable = lang === 'en' && parts.length === 1 && (s.hear === 'cocoon' || s.hear === 'gemini');
+    let heard = { text: '', smart: false };
+    for (const [i, wav] of parts.entries()) {
+      const r = await engines.hear({
+        wav, lang, script: d.script === 'roman' ? 'roman' : 'native', purpose: 'dictation', prev: heard.text.slice(-300),
+        smart: smartable && !editing && (style === 'clean' || style === 'message'),
+        sourceText: smartable && editing ? dictation.selected : '',
+      });
+      heard = { text: (heard.text + (i ? ' ' : '') + (r.text || '')).trim(), smart: !!r.smart };
+    }
+    let text = heard.text;
+    if (!text) return { ok: false, error: 'nothing_heard' };
+    if (heard.smart) text = applySnippets(text, d.snippets);
+    else if (editing) text = await engines.polish({ text, mode: 'edit', selected: dictation.selected, style, script: d.script, appName: dictation.app });
+    else text = await engines.polish({ text, style, script: d.script, appName: dictation.app });
+    if (!text.trim()) return { ok: false, error: 'nothing_heard' };
+    if (process.env.COCOON_NOTES_TEST !== '1') await sys.pasteText(text);
+    if (d.history) {
+      const h = (s.dictHistory || []).slice(0, 199);
+      h.unshift({ at: new Date().toISOString(), text, app: dictation.app, mode: editing ? 'edit' : 'dictate', ms: Date.now() - t0 });
+      setSettings({ dictHistory: h });
+      broadcast('dict:history', h);
+    }
+    return { ok: true, text, ms: Date.now() - t0 };
+  } catch (e) {
+    return { ok: false, error: e.code || 'failed', message: e.message };
+  } finally {
+    setTimeout(() => win.pill && !isRecording() && win.pill.hide(), 900);
+  }
+});
+ipcMain.on('dict:cancelled', () => { cancelDictation(); win.pill && win.pill.hide(); });
+
+function applyHotkeys() {
+  const s = getSettings();
+  const r = setupHotkeys({ ...s.dictation, holdKey: s.dictation.holdKey || defaultHoldKey }, {
+    onStart: (mode) => dictationStart(mode),
+    onStop: () => dictationStop(),
+    onCancel: () => dictationCancel(),
+    onHandsFree: () => send(win.pill, 'dict:handsfree'),
+  });
+  /* App shortcuts: start or show the meeting panel, take a screenshot. */
+  for (const acc of appShortcuts) { try { globalShortcut.unregister(acc); } catch { /* ignore */ } }
+  appShortcuts = [];
+  const add = (acc, fn) => { try { if (acc && globalShortcut.register(acc, fn)) appShortcuts.push(acc); } catch { /* taken */ } };
+  add(s.hotkeys.panel, () => (meeting ? createPanel() : tryStart({})));
+  add(s.hotkeys.screenshot, () => meeting && takeShot('hotkey').catch(() => {}));
+  return { ...r, hookAvailable: hookAvailable() };
+}
+let appShortcuts = [];
+
+/* ── IPC: settings and keys ── */
+ipcMain.handle('settings:get', () => ({ ...getSettings(), platform: process.platform, version: app.getVersion(), hookAvailable: hookAvailable() }));
+ipcMain.handle('settings:set', (_, patch) => {
+  const before = getSettings();
+  const s = setSettings(patch);
+  if (patch.dictation || patch.hotkeys) applyHotkeys();
+  if ('hideFromShare' in patch && win.panel) win.panel.setContentProtection(!!s.hideFromShare);
+  if ('panelPinned' in patch && win.panel) win.panel.setAlwaysOnTop(!!s.panelPinned, 'floating');
+  if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin, openAsHidden: true });
+  if ('autoShots' in patch && meeting) (s.autoShots ? startAutoShots() : stopAutoShots());
+  if (before.meetingsDir !== s.meetingsDir) broadcast('meetings:changed');
+  broadcast('settings:changed', s);
+  updateTray();
+  return s;
+});
+ipcMain.handle('keys:status', () => keyStatus());
+ipcMain.handle('keys:set', async (_, { name, value }) => { await setKey(name, value); return keyStatus(); });
+ipcMain.handle('keys:test', (_, name) => engines.testKey(name));
+ipcMain.handle('cocoon:signup', async (_, { email }) => {
+  setSettings({ cocoonEmail: String(email || '').trim() });
+  return engines.cocoon('signup', { email: String(email || '').trim(), source: 'desktop' });
+});
+ipcMain.handle('cocoon:verify', async (_, { email, code }) => {
+  setSettings({ cocoonEmail: String(email || '').trim() });
+  if (code) await setKey('cocoonCode', String(code).trim());
+  try { return await engines.cocoon('verify', {}); } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+ipcMain.handle('templates:list', () => {
+  const s = getSettings();
+  return [...NOTE_TEMPLATES.map((t) => ({ id: t.id, name: t.name, blurb: t.blurb || '', skeleton: t.skeleton, builtIn: true })),
+    ...(s.customTemplates || []).map((t) => ({ id: t.id, name: t.name, skeleton: t.text, builtIn: false }))];
+});
+
+/* ── IPC: meetings ── */
+ipcMain.handle('meeting:start', (_, o) => startMeeting(o || {}).then((m) => ({ ok: true, ...m, autoShot: undefined }), (e) => ({ ok: false, error: e.code, message: e.message })));
+ipcMain.handle('meeting:current', () => meeting && { id: meeting.id, started: meeting.started, lang: meeting.lang, template: meeting.template, title: meeting.title });
+ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang }) => {
+  try {
+    const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: 'meeting' });
+    return { ok: true, text: r.text, engine: r.engine, model: r.model };
+  } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+ipcMain.handle('meeting:lines', (_, { id, lines }) => { lib.appendLines(id, lines); return true; });
+ipcMain.handle('meeting:update', (_, { id, patch }) => lib.update(id, patch));
+ipcMain.handle('meeting:myNotes', (_, { id, text }) => { lib.writeFile(id, 'my-notes.md', text); return true; });
+ipcMain.handle('meeting:shot', () => takeShot('manual').then((r) => ({ ok: true, ...r }), (e) => ({ ok: false, message: e.message })));
+ipcMain.handle('meeting:shotUse', (_, { id, index, use }) => { lib.setShotUse(id, index, use); return true; });
+ipcMain.handle('meeting:end', () => endMeeting());
+ipcMain.handle('meeting:notes', async (_, { id, template, templateText }) => {
+  const m = lib.get(id);
+  const s = getSettings();
+  const custom = (s.customTemplates || []).find((t) => t.id === template);
+  try {
+    const r = await engines.notes({
+      transcript: m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 6),
+      title: m.title, date: (m.started || '').slice(0, 10), duration: Math.round((m.duration || 0) / 60),
+      template: custom ? 'custom' : template, templateText: custom ? custom.text : templateText, lang: m.lang,
+    });
+    lib.writeFile(id, 'notes.md', r.notes);
+    lib.update(id, { template: template || m.template, engine: r.engine, notedAt: new Date().toISOString() });
+    broadcast('meetings:changed');
+    return { ok: true, notes: r.notes, engine: r.engine };
+  } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+ipcMain.handle('meeting:ask', async (_, { id, question, transcript }) => {
+  const m = lib.get(id);
+  try {
+    const answer = await engines.ask({ question, transcript: transcript || m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 3), lang: m.lang });
+    return { ok: true, answer };
+  } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+ipcMain.handle('meeting:saveNotes', (_, { id, text }) => { lib.writeFile(id, 'notes.md', text); broadcast('meetings:changed'); return true; });
+ipcMain.handle('meetings:list', (_, q) => lib.list(q));
+ipcMain.handle('meeting:get', (_, id) => {
+  const m = lib.get(id);
+  return { ...m, shots: m.shots.map((s) => ({ ...s, url: 'app://meetings/' + encodeURIComponent(id) + '/' + s.file })) };
+});
+ipcMain.handle('meeting:remove', async (_, id) => { await lib.remove(id); broadcast('meetings:changed'); return true; });
+ipcMain.handle('meeting:reveal', (_, id) => lib.reveal(id));
+ipcMain.handle('meetings:openFolder', () => lib.openRoot());
+ipcMain.handle('meetings:chooseFolder', async () => {
+  const r = await dialog.showOpenDialog(win.home, { properties: ['openDirectory', 'createDirectory'], defaultPath: getSettings().meetingsDir });
+  if (r.canceled || !r.filePaths[0]) return null;
+  setSettings({ meetingsDir: r.filePaths[0] });
+  broadcast('meetings:changed');
+  return r.filePaths[0];
+});
+
+/* ── IPC: panel window ── */
+ipcMain.handle('panel:collapse', (_, collapsed) => { if (win.panel) win.panel.setBounds(panelBounds(!!collapsed), true); return true; });
+ipcMain.handle('panel:close', () => { if (win.panel) { win.panel.destroy(); win.panel = null; } return true; });
+ipcMain.handle('panel:openHome', (_, view) => { createHome(); send(win.home, 'home:navigate', view); return true; });
+
+/* ── IPC: files, links, permissions ── */
+ipcMain.handle('file:save', async (e, { name, data, filters }) => {
+  const parent = BrowserWindow.fromWebContents(e.sender);
+  const r = await dialog.showSaveDialog(parent, { defaultPath: path.join(app.getPath('downloads'), name), filters });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, typeof data === 'string' ? data : Buffer.from(data));
+  shell.showItemInFolder(r.filePath);
+  return r.filePath;
+});
+ipcMain.handle('link:open', (_, url) => {
+  if (/^https:\/\//.test(url) || /^x-apple\.systempreferences:/.test(url) || /^ms-settings:/.test(url)) shell.openExternal(url);
+});
+ipcMain.handle('perms:get', () => sys.permissions());
+ipcMain.handle('perms:ask', (_, kind) => sys.askPermission(kind));
+ipcMain.handle('hotkeys:apply', () => applyHotkeys());
+
+/* ── IPC: local models ── */
+const OLLAMA = () => getSettings().localBase.replace(/\/v1\/?$/, '');
+ipcMain.handle('ollama:status', async () => {
+  try {
+    const r = await fetch(OLLAMA() + '/api/tags', { signal: AbortSignal.timeout(2500) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    return { running: true, models: (data.models || []).map((m) => ({ name: m.name, size: m.size })) };
+  } catch { return { running: false, models: [] }; }
+});
+ipcMain.handle('ollama:pull', async (_, model) => {
+  try {
+    const res = await fetch(OLLAMA() + '/api/pull', { method: 'POST', body: JSON.stringify({ model, stream: true }) });
+    if (!res.ok || !res.body) throw new Error('Ollama said ' + res.status);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        try {
+          const j = JSON.parse(line);
+          if (j.error) throw new Error(j.error);
+          broadcast('models:progress', { kind: 'ollama', model, status: j.status, loaded: j.completed || 0, total: j.total || 0 });
+        } catch (e) { if (e.message && !/JSON/.test(e.message)) throw e; }
+      }
+    }
+    broadcast('models:progress', { kind: 'ollama', model, status: 'success', done: true });
+    return { ok: true };
+  } catch (e) {
+    broadcast('models:progress', { kind: 'ollama', model, status: 'error', error: e.message, done: true });
+    return { ok: false, message: /fetch failed|ECONNREFUSED/i.test(e.message) ? 'Ollama is not running. Install it from ollama.com and open it.' : e.message };
+  }
+});
+ipcMain.handle('whisper:download', async (_, model) => {
+  try {
+    await engineCall('load', { model });
+    const s = getSettings();
+    const have = new Set(s.whisperDownloaded || []);
+    have.add(model);
+    setSettings({ whisperDownloaded: [...have] });
+    broadcast('models:progress', { kind: 'whisper', model, status: 'ready', done: true });
+    return { ok: true };
+  } catch (e) {
+    broadcast('models:progress', { kind: 'whisper', model, status: 'error', error: e.message, done: true });
+    return { ok: false, message: e.message };
+  }
+});
+ipcMain.handle('whisper:remove', async (_, model) => {
+  try { await engineCall('remove', { model }); } catch { /* ignore */ }
+  const s = getSettings();
+  setSettings({ whisperDownloaded: (s.whisperDownloaded || []).filter((m) => m !== model) });
+  return true;
+});
+
+/* ── app lifecycle ── */
+app.on('second-instance', () => createHome());
+app.on('activate', () => createHome());
+app.on('before-quit', () => { quitting = true; });
+app.on('will-quit', () => stopHotkeys());
+app.on('window-all-closed', () => { /* stay in the tray */ });
+
+app.whenReady().then(async () => {
+  registerProtocol();
+  if (isMac) app.dock && app.dock.setIcon && fs.existsSync(path.join(SRC, '..', 'build', 'icon.png')) && app.dock.setIcon(path.join(SRC, '..', 'build', 'icon.png'));
+
+  /* Microphone for our own pages only. */
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => {
+    const own = /^app:\/\/ui\//.test(details.requestingUrl || wc.getURL());
+    cb(own && ['media', 'clipboard-sanitized-write', 'clipboard-read', 'notifications'].includes(perm));
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => /^app:\/\/ui/.test(origin || '') && ['media', 'clipboard-sanitized-write', 'clipboard-read'].includes(perm));
+
+  /* The panel's getDisplayMedia() gets the computer's sound ("loopback"); the
+     video track that comes with it is dropped straight away. */
+  session.defaultSession.setDisplayMediaRequestHandler(async (_, callback) => {
+    /* Automated tests run with a fake microphone and no screen access. */
+    if (process.env.COCOON_NOTES_TEST === '1') { callback({}); return; }
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'] });
+      callback({ video: sources[0], audio: 'loopback' });
+    } catch { callback({}); }
+  });
+
+  /* Keep every window on our own pages; links open in the browser. */
+  app.on('web-contents-created', (_, wc) => {
+    wc.on('render-process-gone', (_e, d) => console.error('[cocoon-notes] window process ended:', wc.getURL(), d.reason, d.exitCode));
+    if (process.env.COCOON_NOTES_TEST === '1') wc.on('console-message', (e) => console.log('[page]', e.level, e.message, e.sourceId ? e.sourceId.split('/').pop() + ':' + e.lineNumber : ''));
+    wc.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+    wc.on('will-navigate', (e, url) => { if (!/^app:\/\/ui\//.test(url)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
+  });
+
+  tray = new Tray(trayIcon());
+  if (!isMac) tray.on('click', () => createHome());
+  updateTray();
+
+  if (isMac) {
+    app.setAboutPanelOptions({ applicationName: 'Cocoon Notes', applicationVersion: app.getVersion(), copyright: '© 2026 Cocoon · mycocoon.life · MIT licence', website: 'https://mycocoon.life/notes-app' });
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { label: 'File', submenu: [
+        { label: 'Start meeting notes', accelerator: 'CommandOrControl+Shift+N', click: () => tryStart({}) },
+        { label: 'Open meetings folder', click: () => lib.openRoot() },
+        { type: 'separator' }, { role: 'close' },
+      ] },
+      { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+      { role: 'help', submenu: [{ label: 'Cocoon Notes on the web', click: () => shell.openExternal('https://mycocoon.life/notes-app') }] },
+    ]));
+  }
+
+  createPill();
+  applyHotkeys();
+  const s = getSettings();
+  if (!process.argv.includes('--hidden')) createHome();
+  if (s.firstRun) setSettings({ firstRun: false, dictation: { holdKey: s.dictation.holdKey || defaultHoldKey } });
+});

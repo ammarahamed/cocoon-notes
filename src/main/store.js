@@ -1,0 +1,134 @@
+/* Settings and keys, both kept on this computer only.
+ * Settings are plain JSON in the app's data folder. API keys and the Cocoon
+ * access code are encrypted with the operating system's keychain
+ * (Electron safeStorage) and never leave the main process: the windows only
+ * ever see whether a key is set and its last four characters. */
+import { app, safeStorage } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DEFAULTS = {
+  firstRun: true,
+  // engines
+  hear: 'cocoon',              // cocoon | gemini | elevenlabs | openai | local
+  geminiHear: 'auto',          // auto | gemini-transcribe-1 | gemini-4-hydrogen | gemini-3.5-flash-lite
+  write: 'cocoon',             // cocoon | claude | gemini | openai | local
+  claudeModel: 'claude-opus-5-5',
+  geminiWrite: 'gemini-4-neon',
+  openaiModel: 'gpt-6.2-sol',
+  openaiHear: 'gpt-transcribe',
+  localBase: 'http://localhost:11434/v1',
+  localModel: 'qwen3.5:9b',
+  whisperModel: 'onnx-community/whisper-large-v3-turbo',
+  // language
+  lang: 'mix',                 // mix | si | ta | en
+  script: 'native',            // native | roman
+  notesLang: 'en',             // en | si | ta
+  vocab: '',                   // shared glossary: names and terms, comma separated
+  // notes
+  template: 'general',
+  customTemplates: [],         // [{ id, name, text }]
+  includeShots: true,
+  // meetings
+  meetingsDir: '',
+  keepAudio: false,
+  autoShots: false,
+  shotTarget: 'auto',          // auto | screen | <window source id>
+  detectMeetings: true,
+  hideFromShare: true,
+  panelSide: 'right',
+  panelPinned: true,
+  consentText: 'Quick heads-up: I take notes with Cocoon Notes on my own computer. No bot joins the call and nothing is shared unless I send it. Is that OK with everyone?',
+  // dictation
+  dictation: {
+    enabled: true,
+    holdKey: 'RightAlt',       // hold-to-talk key (needs the key hook): RightAlt | RightCtrl | RightCmd | Fn-less fallback
+    toggleShortcut: 'CommandOrControl+Shift+Space',
+    editShortcut: 'CommandOrControl+Shift+E',
+    lang: 'auto',              // auto (= meeting language) | mix | si | ta | en
+    script: 'native',          // native | roman | english
+    style: 'auto',             // auto (by app) | clean | message | email | notes
+    snippets: '',              // "my email => me@example.com" one per line
+    history: true,
+    muteWhileDictating: false,
+  },
+  hotkeys: {
+    panel: 'CommandOrControl+Shift+N',
+    screenshot: 'CommandOrControl+Shift+2',
+  },
+  launchAtLogin: false,
+  cocoonEmail: '',
+};
+
+const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode'];
+
+let cache = null;
+const file = () => path.join(app.getPath('userData'), 'settings.json');
+const keyFile = () => path.join(app.getPath('userData'), 'keys.json');
+
+function merge(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over || {})) {
+    out[k] = v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])
+      ? merge(base[k], v) : v;
+  }
+  return out;
+}
+
+export function getSettings() {
+  if (cache) return cache;
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(file(), 'utf8')); } catch { /* first run */ }
+  cache = merge(DEFAULTS, saved);
+  if (!cache.meetingsDir) cache.meetingsDir = path.join(app.getPath('documents'), 'Cocoon Notes');
+  return cache;
+}
+
+export function setSettings(patch) {
+  cache = merge(getSettings(), patch || {});
+  fs.mkdirSync(path.dirname(file()), { recursive: true });
+  fs.writeFileSync(file(), JSON.stringify(cache, null, 2));
+  return cache;
+}
+
+function readKeys() {
+  try { return JSON.parse(fs.readFileSync(keyFile(), 'utf8')); } catch { return {}; }
+}
+
+/* Keys are encrypted with the operating system's keychain (Electron
+   safeStorage, async API). A key is never sent to a window. */
+export async function getKey(name) {
+  const enc = readKeys()[name];
+  if (!enc) return '';
+  try {
+    if (await safeStorage.isAsyncEncryptionAvailable()) {
+      const r = await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'));
+      if (r.shouldReEncrypt) await setKey(name, r.result);
+      return r.result;
+    }
+    return Buffer.from(enc, 'base64').toString('utf8');
+  } catch { return ''; }
+}
+
+export async function setKey(name, value) {
+  if (!KEY_NAMES.includes(name)) throw new Error('unknown key ' + name);
+  const keys = readKeys();
+  const v = String(value || '').trim();
+  if (!v) delete keys[name];
+  else keys[name] = ((await safeStorage.isAsyncEncryptionAvailable())
+    ? await safeStorage.encryptStringAsync(v)
+    : Buffer.from(v, 'utf8')).toString('base64');
+  fs.mkdirSync(path.dirname(keyFile()), { recursive: true });
+  fs.writeFileSync(keyFile(), JSON.stringify(keys), { mode: 0o600 });
+}
+
+/* What the windows may know about keys: set or not, and the last 4 chars. */
+export async function keyStatus() {
+  const out = {};
+  for (const n of KEY_NAMES) {
+    const v = await getKey(n);
+    out[n] = v ? '••••' + v.slice(-4) : '';
+  }
+  out.encrypted = await safeStorage.isAsyncEncryptionAvailable();
+  return out;
+}
