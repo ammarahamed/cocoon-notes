@@ -25,7 +25,6 @@
         <div class="meter" title="Your microphone"><span id="meLabel">Me</span><div class="bar"><i id="meMeter"></i></div></div>
         <div class="meter" title="The computer's sound: everyone else on the call"><span>Them</span><div class="bar"><i id="themMeter"></i></div></div>
         <select id="lang" class="mini-select" title="Language spoken">
-          <option value="mix">Mixed</option><option value="en">English</option><option value="si">සිංහල</option><option value="ta">தமிழ்</option>
         </select>
         <select id="mode" class="mini-select" title="On a call: your microphone is you, the computer's sound is the call. In the room: several people share your microphone, told apart by their voices.">
           <option value="call">On a call</option><option value="room">In the room</option>
@@ -63,6 +62,9 @@
       </div>
       <div class="shots" id="shotsRow">
         <button class="btn sm" id="shotBtn" title="Screenshot the call (⌘/Ctrl+Shift+2)">📷 Screenshot</button>
+        <button class="btn sm" id="sketchBtn" title="Sketch something: it opens a drawing pad, and the AI reads it into the notes">✎ Sketch</button>
+        <button class="btn sm" id="photoBtn" title="Add a photo: a whiteboard, paper notes, a plan. You can also paste one here.">🖼 Photo</button>
+        <input type="file" id="photoFile" accept="image/*" multiple hidden>
         <label class="row auto" title="Take a screenshot whenever the shared screen changes"><span class="toggle"><input type="checkbox" id="autoShots"><i></i></span><span class="hint">Auto</span></label>
         <div class="strip grow" id="strip"></div>
       </div>

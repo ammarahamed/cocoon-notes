@@ -15,12 +15,14 @@
  * is told apart; "In the room" everyone shares the microphone and is told
  * apart by voice. Names come from you (tap a name, or type "Alex: what
  * they said" in My notes), from the conversation, and from the AI. */
+import { fillLangSelect } from './langs.js';
 import { Track, Chunker, wav, RATE } from './audio.js';
-import { Room, parsePeople } from './speakers.js';
+import { Room, parsePeople, uniquePeople } from './speakers.js';
 import { followLook, brandEl } from './look.js';
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
+fillLangSelect($('lang'), { short: true });
 const fmt = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); };
 const mmss = (s) => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
@@ -433,6 +435,35 @@ $('markBtn').addEventListener('click', mark);
 $('myNotes').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); mark(); } });
 
 /* ── screenshots ── */
+/* Sketches and photos: drawn in the main window, added from here. */
+$('sketchBtn').addEventListener('click', () => {
+  if (!M) { toast('Start the notes first', true); return; }
+  api.panel.openHome({ view: 'sketch', id: M.id });
+});
+async function addPhotos(files) {
+  if (!M) { toast('Start the notes first', true); return; }
+  const { photoToJpeg } = await import('./home-pictures.js');
+  let n = 0;
+  for (const f of [...files].slice(0, 20)) {
+    try {
+      const { jpeg, w, h } = await photoToJpeg(f);
+      const r = await api.pictures.add({ id: M.id, kind: 'photo', jpeg, name: f.name || 'Pasted picture', w, h });
+      if (!r.ok) throw new Error(r.message);
+      n++;
+    } catch (e) { toast(e.message || String(e), true); }
+  }
+  if (n) toast(n === 1 ? 'Photo added: the AI is reading it into the notes' : n + ' photos added');
+}
+$('photoBtn').addEventListener('click', () => $('photoFile').click());
+$('photoFile').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addPhotos(fs); });
+/* A picture pasted anywhere in the panel (even in My notes, which only takes text). */
+document.addEventListener('paste', (e) => {
+  const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((f) => /^image\//.test(f.type));
+  if (!fs.length) return;
+  e.preventDefault();
+  addPhotos(fs);
+});
+
 $('shotBtn').addEventListener('click', async () => {
   const r = await api.meeting.shot();
   if (!r.ok) alertBox(r.message, settings.platform === 'darwin' && /permission/i.test(r.message) ? { label: 'Open the setting', go: () => api.perms.ask('screen') } : null);
@@ -816,7 +847,7 @@ function saveMeta() {
 }
 function showPeople() {
   if (document.activeElement === $('peopleIn')) return;
-  $('peopleIn').value = room.people.map((p) => p.name + (p.role ? ', ' + p.role : '')).join('\n');
+  $('peopleIn').value = room.people.map((p) => (p.base || p.name) + (p.role ? ', ' + p.role : '')).join('\n');
   if (barNow && barNow.kind === 'who') { const b = barNow; barQueue.unshift(b); nextBar(); }
 }
 let peopleTimer = null;
@@ -824,7 +855,8 @@ $('peopleIn').addEventListener('input', () => {
   clearTimeout(peopleTimer);
   peopleTimer = setTimeout(() => {
     const named = room.list().filter((v) => v.name && v.name !== 'Me').map((v) => ({ name: v.name, role: '' }));
-    const listed = parsePeople($('peopleIn').value);
+    /* Labels come out the same each time, so a voice named "Priya (Finance)" still matches. */
+    const listed = uniquePeople(parsePeople($('peopleIn').value));
     room.setPeople([...listed, ...named.filter((n) => !listed.some((p) => p.name.toLowerCase() === n.name.toLowerCase()))]);
     saveMeta();
     showVoices();
@@ -845,7 +877,7 @@ $('pplFile').addEventListener('change', async (e) => {
     if (!found.length) { toast('No names found in that file', true); return; }
     const have = parsePeople($('peopleIn').value);
     for (const p of found) if (!have.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) have.push(p);
-    $('peopleIn').value = have.map((p) => p.name + (p.role ? ', ' + p.role : '')).join('\n');
+    $('peopleIn').value = have.map((p) => (p.base || p.name) + (p.role ? ', ' + p.role : '')).join('\n');
     $('peopleIn').dispatchEvent(new Event('input'));
     toast(found.length + (found.length === 1 ? ' person' : ' people') + ' added');
   } catch (err) { toast(err.message || 'Couldn’t read that file', true); }

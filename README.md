@@ -1,6 +1,6 @@
 # Cocoon Notes
 
-AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. Works in English, Sinhala, Tamil, Singlish (Sinhala mixed with English) and Tanglish (Tamil mixed with English), including people switching language mid-sentence.
+AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. Works in 35 languages: English, Sinhala, Tamil, Singlish (Sinhala mixed with English) and Tanglish (Tamil mixed with English), including people switching language mid-sentence, plus Hindi, Urdu, Bengali, Arabic, Chinese, Japanese, Spanish, French and 24 more, each fine mixed with English. Or let it detect the language.
 
 Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT licence.
 
@@ -35,6 +35,32 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - The notes credit decisions and action items to people by name.
 - Optionally, named voices can be remembered between meetings. This is off by default.
 
+**Who spoke, what about, and what each person brought**
+- Every meeting gets an Insights tab: talk time, turns and questions for each voice, a balance score, and how engaged each person was. These are counted on the device from the transcript.
+- The writing model also reads the meeting for its topics (with times and who raised them), what each person put forward, the decisions, the open questions and the tone. It can be switched off in Settings › Meeting insights.
+- The Meetings page shows your week: meetings and minutes, a streak, the people you meet most and the last 14 days.
+
+**People**
+- Everyone you meet gets a page: role, company, other spellings of their name, emails, phone numbers and LinkedIn, X, Instagram, Facebook, GitHub or a website, plus tags and your own notes.
+- After each meeting the app keeps a short note on how each person works, built only from what they said and did in meetings and only about work, and a list of facts (what they own, what they're working on). Edit or delete either; switch it off in Settings.
+- What's known about the people in a meeting helps the next meeting's notes and speaker names. Contact details are never sent to a model.
+
+**A map of your meetings**
+- The Map shows how meetings, people and topics connect, Obsidian-style: drag, zoom, search, filter, and click anything for what it links to.
+- Each meeting also has its own mind map: the topics, who raised them, what each person said and what was decided.
+
+**Saved where you keep things**
+- Each meeting can also be saved as a Markdown note to up to 5 places: an Obsidian vault, Google Drive, iCloud Drive, Dropbox, OneDrive, any folder, or a webhook (https only) for Zapier, Make or n8n.
+- Drive, iCloud, Dropbox and OneDrive work through their desktop apps' folders, so nothing passes through Cocoon. The app finds them, and your Obsidian vaults, for you.
+- Notes carry front matter, the summary, who spoke, the topics and, if you like, the transcript, screenshots and a page for each person and topic linked with `[[wiki links]]`, so Obsidian's graph lights up.
+
+**AI agents can read your meetings (MCP)**
+- Settings › AI agents turns on a small read-only MCP server, so Claude Code, Claude Desktop, Cursor, Dots and other MCP apps can list, search and read your meetings, notes and people.
+- One command adds it to Claude Code; a JSON block covers the others. It runs on your computer, needs no Node install, and is off until you turn it on. Contact details are left out unless you also switch them on.
+
+**Wellbeing**
+- Optional water reminders while you're at the computer (click one when you've had a glass and the Meetings page counts them), and a nudge to stand up and stretch after a long run of meetings. Both off by default; water can be held during meetings.
+
 **Notes in your shape**
 - Ten built-in templates: general meeting, client or sales call, team meeting or stand-up, one-to-one, job interview, lecture or class, project kick-off, formal minutes, brainstorm or workshop, customer discovery.
 - Upload your own as a Word file, Markdown or text: the notes come out in exactly its headings, tables and checkboxes.
@@ -46,7 +72,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - Settings › Minimised pill: show the Cocoon logo, your logo or just the sound bars; a dark, light or own-colour pill; three sizes.
 
 **Dictation, Wispr Flow-style**
-- Hold a key (Right Option on a Mac, Right Ctrl on Windows), talk, let go: clean text appears where your cursor is, in any app.
+- Hold a key (Right Option on a Mac, Right Ctrl on Windows, or any key you choose), talk, let go: clean text appears where your cursor is, in any app.
 - Double-tap for hands-free; Esc cancels.
 - Ums and false starts go, punctuation is fixed, self-corrections are applied ("Tuesday, no, Wednesday" → Wednesday).
 - The style follows the app: a message for Slack and WhatsApp, an email for Mail and Outlook.
@@ -59,13 +85,15 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 
 | Hearing (speech to text) | Writing (notes, dictation clean-up, questions) |
 |---|---|
-| Cocoon Cloud: free with an email code; Gemini on Cocoon's servers | Cocoon Cloud: free with an email code |
+| Cocoon Cloud, by request: ask in Settings and Cocoon emails a code once approved; Gemini on Cocoon's servers | Cocoon Cloud, by request |
 | Gemini with your key: Gemini Transcribe 1 for English, Gemini 4 for Sinhala, Tamil and mixed speech | Claude with your key: Opus 5.5, Sonnet 5.5, Haiku 5.5 |
 | ElevenLabs Scribe v3 with your key | Gemini with your key: Gemini 4 |
 | OpenAI gpt-transcribe with your key | OpenAI with your key: GPT-6.2 |
+| Any OpenAI-compatible speech service (Groq, your company's server…): web address, model, key | OpenRouter with your key: hundreds of models, picked from its live list with prices and whether each reads pictures |
+| | Any OpenAI-compatible service (Together, Groq, Mistral, Azure, your own server): web address, model, key |
 | Local, on-device: 11 offline speech models (Whisper, Moonshine and Tamil-trained Whisper), downloaded once inside the app | Local, on-device: 25 open models through Ollama, chosen for meeting notes, plus any other Ollama model by name |
 
-Keys are encrypted with the macOS keychain or the Windows user account, and are only ever sent to the provider they belong to. With Claude Opus and Sonnet, the app turns on Anthropic's server-side fallbacks, so a busy model is retried on another instead of failing.
+Keys are encrypted with the macOS keychain or the Windows user account, and are only ever sent to the provider they belong to. A key for your own OpenAI-compatible service is only sent over https (plain http is allowed for a server on the same computer). With Claude Opus and Sonnet, the app turns on Anthropic's server-side fallbacks, so a busy model is retried on another instead of failing.
 
 **A note on Gemini keys:** turn on billing for your key's project in Google AI Studio. On the free tier Google may use what you send to improve its models.
 
@@ -178,6 +206,7 @@ npm run dist:win
 src/main/       Electron main process: windows, tray, hotkeys, model calls, meeting files
 src/preload.cjs The bridge the windows use (they never see an API key)
 src/renderer/   Home window, meeting panel, dictation pill, local speech engine
+src/mcp/        The read-only MCP server for AI agents (copied to the app's data folder)
 src/shared/     Prompts and templates, shared word for word with mycocoon.life/notetaker,
                 and local-models.js, the model library and its guidance
 build/          App and tray icons
@@ -186,8 +215,15 @@ build/          App and tray icons
 ## Privacy
 
 - Audio goes only to the chosen hearing model, in short clips, and isn't stored by Cocoon Cloud. With local models, nothing leaves the device.
-- Transcripts, notes and screenshots are stored as plain files on the device. Deleting a meeting moves its folder to the Trash.
+- Transcripts, notes, screenshots, sketches and photos are stored as plain files on the device. Deleting a meeting or a picture moves it to the Trash.
+- Photos lose their location and camera details (EXIF) when they're added. Pictures go to the writing model only if "Use in notes" is on, shrunk to 1568 px; the saved copy stays full size.
+- Inside the app, a meeting's folder serves only its pictures and recording to the windows; transcripts and notes are read through the app, never as web addresses.
 - Voice fingerprints are made on the device and never uploaded. They are lists of numbers, not recordings, and are forgotten when the meeting ends unless Settings › Speakers › Remember voices is on. Remembered voices can be forgotten one by one or all at once. Only names, never fingerprints, are sent with the transcript.
+- People pages, insights and notes on how people work stay on the device in plain files. Only names and what was said in the meeting go to the writing model, never emails, phone numbers or profiles.
+- Saving to Drive, iCloud, Dropbox or OneDrive writes into their folder on your computer; their own apps sync it. Webhooks get the meeting only if you add one.
+- The MCP server is read-only, only answers apps on this computer that start it, and is off by default. It refuses everything while switched off.
+- Cocoon Cloud is by request. Cocoon approves each email by hand, and removing access stops that copy of the app using Cocoon Cloud at once. No Cocoon key is in this repository or in the app.
+- Long recordings are listened to on the device, so importing a two-hour file needs a few GB of free memory.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.
 
 ## Licence

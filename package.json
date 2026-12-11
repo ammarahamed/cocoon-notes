@@ -1,7 +1,7 @@
 {
   "name": "cocoon-notes",
   "productName": "Cocoon Notes",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Bot-free AI meeting notes and dictation that understand English, Sinhala, Tamil and the mix. By Cocoon (mycocoon.life).",
   "homepage": "https://mycocoon.life/notes-app",
   "author": {
@@ -50,7 +50,7 @@
   "build": {
     "appId": "life.mycocoon.notes",
     "productName": "Cocoon Notes",
-    "copyright": "\u00a9 2026 Cocoon (mycocoon.life). MIT licence.",
+    "copyright": "© 2026 Cocoon (mycocoon.life). MIT licence.",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -90,8 +90,8 @@
       "hardenedRuntime": false,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Cocoon Notes listens to your microphone while you take meeting notes or dictate.",
-        "NSAudioCaptureUsageDescription": "Cocoon Notes hears the other side of your call through the computer\u2019s sound, so no bot has to join the meeting.",
-        "NSScreenCaptureUsageDescription": "Cocoon Notes captures the computer\u2019s sound and, when you ask, screenshots of the call.",
+        "NSAudioCaptureUsageDescription": "Cocoon Notes hears the other side of your call through the computer’s sound, so no bot has to join the meeting.",
+        "NSScreenCaptureUsageDescription": "Cocoon Notes captures the computer’s sound and, when you ask, screenshots of the call.",
         "NSAppleEventsUsageDescription": "Cocoon Notes types your dictation into the app you are using.",
         "LSUIElement": false
       },

@@ -5,8 +5,20 @@
  * the same. MIT licence, © 2026 Cocoon (mycocoon.life). */
 import { templateRules } from './_notetaker_templates.js';
 
-export const LANG_MODES = ['mix', 'si', 'ta', 'en'];
-export const NOTES_LANGS = { en: 'English', si: 'Sinhala, in Sinhala script', ta: 'Tamil, in Tamil script' };
+/* Languages beyond Sri Lanka's three. Each can be mixed with English. */
+export const WORLD_LANGS = {
+  hi: 'Hindi', ur: 'Urdu', bn: 'Bengali', ml: 'Malayalam', te: 'Telugu', kn: 'Kannada', mr: 'Marathi', gu: 'Gujarati', pa: 'Punjabi', ne: 'Nepali',
+  ar: 'Arabic', fa: 'Persian', tr: 'Turkish',
+  zh: 'Chinese (Mandarin)', ja: 'Japanese', ko: 'Korean',
+  es: 'Spanish', fr: 'French', de: 'German', pt: 'Portuguese', it: 'Italian', nl: 'Dutch', ru: 'Russian', uk: 'Ukrainian', pl: 'Polish', sv: 'Swedish',
+  id: 'Indonesian', ms: 'Malay', th: 'Thai', vi: 'Vietnamese', tl: 'Filipino (Tagalog)', sw: 'Swahili',
+};
+export const LANG_MODES = ['mix', 'si', 'ta', 'en', 'any', ...Object.keys(WORLD_LANGS)];
+export const NOTES_LANGS = { en: 'English', si: 'Sinhala, in Sinhala script', ta: 'Tamil, in Tamil script', ...WORLD_LANGS };
+/* Sri Lanka's mix gets its own rules; other languages a general one. */
+export const isLankan = (lang) => lang === 'mix' || lang === 'si' || lang === 'ta';
+export const otherLang = (lang) => (lang === 'any' ? 'any language, or several' : WORLD_LANGS[lang] || '');
+const otherLine = (o) => (o.other ? 'The transcript may be in ' + o.other + ', possibly mixed with English. Understand all of it.' : '');
 
 /* ── hearing ── */
 export function hearPrompt(lang, script, vocab, prev, purpose) {
@@ -17,17 +29,22 @@ export function hearPrompt(lang, script, vocab, prev, purpose) {
       : 'Speakers switch freely between English, Sinhala and Tamil, often several times inside one sentence, and different speakers may use different languages. Expect all three.',
     si: (dictation ? 'The speaker' : 'The meeting') + ' is mostly Sinhala with English words and phrases mixed in (Singlish). Tamil can also appear.',
     ta: (dictation ? 'The speaker' : 'The meeting') + ' is mostly Tamil (Sri Lankan or Indian) with English words and phrases mixed in (Tanglish). Sinhala can also appear.',
-  }[lang] || '';
+    any: (dictation ? 'The speaker' : 'The meeting') + ' may use any language, or switch between several.',
+  }[lang] || (WORLD_LANGS[lang] ? (dictation ? 'The speaker' : 'The meeting') + ' is mostly in ' + WORLD_LANGS[lang] + ', and English words and phrases may be mixed in.' : '');
+  const world = lang === 'any' || !!WORLD_LANGS[lang];
+  const worldRule = script === 'roman' && WORLD_LANGS[lang]
+    ? 'Write ' + WORLD_LANGS[lang] + ' words in English letters, the way people type them in chat messages. Write English words as normal English.'
+    : 'Write every word in the language and script it was spoken in: never translate. Keep English words and phrases in English letters exactly where they were said.';
   const scriptRule = script === 'roman'
     ? 'Write Sinhala and Tamil words in English letters, the way people in Sri Lanka type them in WhatsApp (for example "mama heta office ekata ennam", "naan naalaikku office-ku varuven"). Write English words as normal English.'
     : 'Write Sinhala words in Sinhala script and Tamil words in Tamil script. Keep every English word or phrase in English letters exactly where it was said, even in the middle of a Sinhala or Tamil sentence (for example "මම හෙට office එකට එන්නම්", "நான் நாளைக்கு office-க்கு வருவேன்").';
   return [
-    dictation ? 'You transcribe one person dictating text to type into their computer.' : 'You transcribe one short clip of a meeting recorded in Sri Lanka.',
+    dictation ? 'You transcribe one person dictating text to type into their computer.' : world ? 'You transcribe one short clip of a meeting.' : 'You transcribe one short clip of a meeting recorded in Sri Lanka.',
     mixWho,
     'Rules:',
     '1. Write exactly what was said, word for word, in the order it was said. Never translate, summarise, tidy the grammar or "fix" the mixing: if someone switches language mid-sentence, the transcript switches at the same word.',
-    lang === 'en' ? '2. Write in English.' : '2. ' + scriptRule,
-    '3. Write numbers, money and dates as digits (Rs. 25,000, 3 lakhs, 15th March, 2.30 pm).',
+    lang === 'en' ? '2. Write in English.' : '2. ' + (world ? worldRule : scriptRule),
+    world ? '3. Write numbers, money and dates as digits.' : '3. Write numbers, money and dates as digits (Rs. 25,000, 3 lakhs, 15th March, 2.30 pm).',
     dictation ? '4. Keep spoken commands such as "new line" or "full stop" as words; they are handled later.' : '4. When the speaker changes, start a new line beginning with "— ".',
     '5. If a word or stretch is unclear, write [inaudible] for it rather than guessing.',
     '6. If the clip has no speech at all (silence, noise, music only), reply with exactly NO_SPEECH.',
@@ -52,7 +69,7 @@ export function notesSystem(tpl, o) {
   const out = NOTES_LANGS[o.notesLang] || NOTES_LANGS.en;
   return (o.mixed
       ? 'You are an expert meeting notetaker for Sri Lankan teams. The transcript may mix English, Sinhala and Tamil, in their own scripts and in English letters (Singlish, Tanglish), sometimes inside one sentence. Understand all of it.\n'
-      : 'You are an expert meeting notetaker.\n') +
+      : 'You are an expert meeting notetaker.\n' + (o.other ? otherLine(o) + '\n' : '')) +
     templateRules({ custom: tpl.custom, notesLangName: out, translate: o.notesLang !== 'en' }) + '\n' +
     'Write the notes in ' + out + (o.notesLang !== 'en' ? ': translate meaning, not word for word, and keep names of people, organisations, products and places exactly as spelled in the transcript. Where a decision or commitment was said in Sinhala or Tamil and the exact wording matters, add the short original phrase in brackets after it' : '') + '. Keep every number, amount and date exactly.\n' +
     'This was ' + tpl.focus + '.' +
@@ -90,14 +107,14 @@ export const POLISH_STYLES = {
 export function polishSystem(o) {
   const style = POLISH_STYLES[o.style] || POLISH_STYLES.clean;
   const script = o.script === 'english'
-    ? 'Write the result in English: translate any Sinhala or Tamil, keeping names as spoken.'
+    ? 'Write the result in English: translate anything said in another language, keeping names as spoken.'
     : o.script === 'roman'
-      ? 'Keep each word in the language it was spoken. Write Sinhala and Tamil words in English letters the way Sri Lankans type them in WhatsApp; write English words as normal English.'
-      : 'Keep each word in the language it was spoken. Sinhala stays in Sinhala script, Tamil in Tamil script, English in English letters, exactly where each was said.';
+      ? 'Keep each word in the language it was spoken. Write Sinhala, Tamil and other non-English words in English letters the way people type them in WhatsApp; write English words as normal English.'
+      : 'Keep each word in the language and script it was spoken: Sinhala in Sinhala script, Tamil in Tamil script, Hindi in Devanagari, Arabic in Arabic script and so on, English in English letters, exactly where each was said.';
   return [
     'You turn dictated speech into the text the speaker meant to type. The input is a raw transcript of one person dictating.',
     'Rules:',
-    '- Remove filler words and sounds (um, uh, er, like, you know, and their Sinhala and Tamil equivalents), false starts, stutters and accidental repeats.',
+    '- Remove filler words and sounds (um, uh, er, like, you know, and their equivalents in any language), false starts, stutters and accidental repeats.',
     '- When the speaker corrects themselves ("at 8, no, make that 8.30"; "send it to Kamal, sorry, Nimal"), keep only the correction.',
     '- Fix punctuation, capital letters and paragraph breaks. Spoken commands become formatting: "new line", "new paragraph", "full stop" or "period", "comma", "question mark", "colon", "bullet point". When the speaker clearly lists several items, make a list.',
     '- Keep the speaker\'s own words, meaning and tone. Do not rephrase what is already clear, add facts, or make it more formal than they spoke.',
@@ -132,7 +149,7 @@ export function askSystem(o) {
   return [
     'You answer questions about a meeting, during it or after it, for the person who is taking the notes.',
     'Use only the transcript, their own notes' + (o.images ? ' and the screenshots attached in order' : '') + '. Lines marked "Me:" are the person asking; "Them:" is everyone else on a call; other lines carry the speaker\'s name, or "Speaker 2" and so on for a voice nobody has named. Each line starts with its time, [mm:ss].',
-    o.mixed ? 'The transcript may mix English, Sinhala and Tamil (also in English letters). Understand all of it.' : '',
+    o.mixed ? 'The transcript may mix English, Sinhala and Tamil (also in English letters). Understand all of it.' : otherLine(o),
     'Answer briefly and directly. Give the time (mm:ss) of the part you rely on. If something was not said, say so plainly; never guess or invent.',
     'If they ask for a suggestion (a question to ask, a reply, what to say next), give one or two short options grounded in what was said.',
     'Answer in the language of the question. Plain text, no headings.',
@@ -150,6 +167,7 @@ export const askUserText = (transcript, myNotes, question, people) =>
 export function speakersSystem(o) {
   return [
     'You work out who is speaking in a meeting transcript, the way an attentive person in the room would.',
+    otherLine(o),
     'Each line is labelled with a voice, V1, V2 and so on, by a voice-matching system: lines with the same label are the same voice, and different labels are almost always different people. Some voices already have names.',
     'Use only evidence in the transcript and the lists below: someone introducing themselves; someone asked or addressed by name and the next different voice answering; someone thanked or answered by name right after they spoke; what someone says about their own role or work, matched with the roles listed; who presents which agenda item.',
     o.mixed ? 'The transcript may mix English, Sinhala and Tamil, in their own scripts and in English letters. Names may be written in Sinhala or Tamil script or spelled differently from the list: match them to the list.' : 'Names may be spelled differently from the list: match them to the list.',
@@ -172,4 +190,75 @@ export function parseSpeakers(text) {
       .filter((a) => a && /^V\d{1,3}$/.test(a.voice) && typeof a.name === 'string' && a.name.trim() && a.name.length <= 60)
       .map((a) => ({ voice: a.voice, name: a.name.trim(), confidence: Math.max(0, Math.min(1, Number(a.confidence) || 0)), why: String(a.why || '').slice(0, 120) }));
   } catch { return []; }
+}
+
+/* ── after the meeting: topics, who said what, personas ──
+   One pass over the finished meeting. Topics and each person's points feed
+   the insights and the map; personas are short running profiles of the
+   people the user meets, updated from what each meeting shows. */
+export function insightsSystem(o) {
+  return [
+    'You read a finished meeting and describe what it covered and how each person took part, for the person who took the notes.',
+    'Lines marked "Me:" are the note-taker; "Them:" is everyone else on a call; other lines carry the speaker\'s name, or "Speaker 2" and so on for a voice nobody named. Each line starts with its time, [mm:ss].',
+    o.mixed ? 'The transcript may mix English, Sinhala and Tamil (also in English letters). Understand all of it and write in English.' : o.other ? otherLine(o) + ' Write in English.' : '',
+    'Use only what is in the transcript and notes. Never invent facts about anyone.',
+    'Topics: the 2 to 8 main subjects in the order they came up, each with a short title (2 to 6 words), the time it started and ended, 1 to 4 key points, and the names of the people who spoke about it.',
+    'People: everyone with a name who spoke, except "Me", "Them" and unnamed "Speaker" voices. For each: their 1 to 4 main points or contributions; how they took part in a few words (for example "asked most of the questions", "presented the budget", "mostly listened"); facts they stated about themselves (role, company, location, plans) only if said; the company or organisation they work for or speak for, only if it is said or plain from the meeting (introduced as "Priya from Acme", "we at Acme…", a colleague of the note-taker on the same team), else "", with a few words on how you know; and an updated persona.',
+    'Persona: 2 to 5 plain sentences about this person as a colleague: what they work on, what they care about, how they communicate, what they have committed to, and open threads with them. Start from the EXISTING PERSONA if one is given, keep what still holds, and add what this meeting shows. Write about observable work behaviour only: no guesses about health, religion, politics, family or other private matters.',
+    'Also: the tone of the meeting in a few words, decisions made, and questions left open.',
+    'Reply with JSON only, no other text: {"summary":"one sentence","tone":"…","topics":[{"title":"…","from":"00:20","to":"04:10","points":["…"],"people":["Alex"]}],"people":[{"name":"Alex","points":["…"],"role":"how they took part","facts":["…"],"company":"Acme","company_why":"introduced as Alex from Acme","persona":"…"}],"decisions":["…"],"open":["…"]}',
+  ].filter(Boolean).join('\n');
+}
+export function insightsUserText({ title, people, transcript, notes, personas }) {
+  return 'MEETING: ' + (title || 'Untitled') + '\n\n' +
+    (people ? 'PEOPLE LISTED:\n' + people + '\n\n' : '') +
+    (personas ? 'EXISTING PERSONAS:\n' + personas + '\n\n' : '') +
+    (notes ? 'NOTES:\n' + notes + '\n\n' : '') +
+    'TRANSCRIPT:\n' + transcript;
+}
+export function parseInsights(text) {
+  const m = String(text || '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  const list = (v, n, each) => (Array.isArray(v) ? v : []).slice(0, n).map((x) => str(x, each)).filter(Boolean);
+  const time = (v) => (/^\d{1,3}:\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
+  try {
+    const j = JSON.parse(m[0]);
+    return {
+      summary: str(j.summary, 300), tone: str(j.tone, 80),
+      topics: (Array.isArray(j.topics) ? j.topics : []).slice(0, 10).map((t) => ({
+        title: str(t && t.title, 60), from: time(t && t.from), to: time(t && t.to),
+        points: list(t && t.points, 5, 200), people: list(t && t.people, 12, 60),
+      })).filter((t) => t.title),
+      people: (Array.isArray(j.people) ? j.people : []).slice(0, 30).map((p) => ({
+        name: str(p && p.name, 60), points: list(p && p.points, 5, 200), role: str(p && p.role, 120),
+        facts: list(p && p.facts, 6, 160), persona: str(p && p.persona, 900),
+        company: str(p && p.company, 80).replace(/^(none|unknown|n\/a|-)$/i, ''), companyWhy: str(p && p.company_why, 160),
+      })).filter((p) => p.name && !/^(me|them|speaker \d+|unknown)$/i.test(p.name)),
+      decisions: list(j.decisions, 12, 200), open: list(j.open, 12, 200),
+    };
+  } catch { return null; }
+}
+
+/* ── Reading a sketch or a photo the user added to a meeting ── */
+export const SKETCH_LEGEND = 'black: notes; red: important or urgent; blue: ideas; green: decisions or done; orange: questions; purple: people and owners; yellow highlighter: key point';
+export function seeSystem({ kind, legend }) {
+  return [
+    kind === 'sketch'
+      ? 'You read a quick sketch the note-taker drew during a meeting, with a pen, a finger or a mouse, and turn it into text for the meeting notes.'
+      : 'You read a photo the note-taker added to a meeting (a whiteboard, a page of notes, a plan or drawing, a product, a place) and turn it into text for the meeting notes.',
+    'Write down every word you can read, as written, fixing only obvious spelling. Keep lists as lists.',
+    'Arrows show flow or cause: write them as "A → B", with the label on the arrow if there is one. Boxes and circles group things; lines connect them.',
+    kind === 'sketch' ? 'The colours mean: ' + (legend || SKETCH_LEGEND) + '. Use them: label what was drawn in a colour with its meaning, for example "Important:", "Decision:", "Question:".' : '',
+    'Highlighted, underlined, circled, starred or thick things matter most: put them in **bold**.',
+    kind === 'photo' ? 'A plan, drawing or diagram: say what it shows, its main parts, and every measurement and label. A whiteboard or page: transcribe it. Anything else: one or two sentences on what in it matters to the meeting.' : '',
+    'Never guess at words you cannot read: write [unclear]. Never add anything that is not in the picture. Do not describe people\'s faces, bodies or looks.',
+    'Reply in Markdown only: a first line with a short title (no #), then the content. Short: what someone reading the notes needs.',
+  ].filter(Boolean).join('\n');
+}
+export function seeUserText({ title, caption, meeting }) {
+  return (meeting ? 'MEETING: ' + meeting + '\n' : '') + (title ? 'TITLE: ' + title + '\n' : '') + (caption ? 'THE USER\'S NOTE ABOUT IT: ' + caption + '\n' : '') + 'Read this picture.';
+}
+export function cleanSee(text) {
+  return String(text || '').replace(/^\s*```(?:markdown|md)?\s*/i, '').replace(/```\s*$/, '').trim().slice(0, 4000);
 }

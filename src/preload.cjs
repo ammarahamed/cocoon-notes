@@ -1,6 +1,6 @@
 /* The only bridge between the windows and the main process. Windows get
  * these calls and nothing else: no Node, no file system, no keys. */
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch) => (arg) => ipcRenderer.invoke(ch, arg);
 const on = (ch) => (fn) => {
@@ -12,8 +12,17 @@ const on = (ch) => (fn) => {
 contextBridge.exposeInMainWorld('cocoon', {
   settings: { get: invoke('settings:get'), set: invoke('settings:set'), onChange: on('settings:changed') },
   keys: { status: invoke('keys:status'), set: (name, value) => ipcRenderer.invoke('keys:set', { name, value }), test: invoke('keys:test') },
-  account: { signup: invoke('cocoon:signup'), verify: invoke('cocoon:verify') },
+  openrouter: { models: invoke('openrouter:models') },
+  account: { signup: invoke('cocoon:signup'), verify: invoke('cocoon:verify'), request: invoke('cocoon:request'), disconnect: invoke('cocoon:disconnect') },
   templates: { list: invoke('templates:list') },
+  pictures: { add: invoke('pictures:add'), replaceSketch: invoke('pictures:replaceSketch'), update: invoke('pictures:update'), remove: invoke('pictures:remove'),
+    read: invoke('pictures:read'), strokes: invoke('pictures:strokes'), onChange: on('pictures:changed') },
+  recording: {
+    create: invoke('recording:create'), update: invoke('recording:update'), types: invoke('recording:types'),
+    saveWho: invoke('recording:saveWho'), readWho: invoke('recording:readWho'), dropWho: invoke('recording:dropWho'), reveal: invoke('recording:reveal'),
+    /* Where a picked or dropped file is on disk, so the app can copy it. */
+    pathFor: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
+  },
   meeting: {
     start: invoke('meeting:start'), current: invoke('meeting:current'), end: invoke('meeting:end'),
     hear: invoke('meeting:hear'), lines: invoke('meeting:lines'), update: invoke('meeting:update'),
@@ -35,7 +44,7 @@ contextBridge.exposeInMainWorld('cocoon', {
   },
   look: { logo: invoke('look:logo'), logoClear: invoke('look:logoClear') },
   dict: {
-    audio: invoke('dict:audio'), cancelled: () => ipcRenderer.send('dict:cancelled'),
+    audio: invoke('dict:audio'), recordKey: invoke('dict:recordKey'), cancelled: () => ipcRenderer.send('dict:cancelled'),
     onStart: on('dict:start'), onStop: on('dict:stop'), onCancel: on('dict:cancel'), onHandsFree: on('dict:handsfree'), onHistory: on('dict:history'),
   },
   models: {
@@ -55,4 +64,11 @@ contextBridge.exposeInMainWorld('cocoon', {
   link: { open: invoke('link:open') },
   perms: { get: invoke('perms:get'), ask: invoke('perms:ask') },
   hotkeys: { apply: invoke('hotkeys:apply') },
+  people: { list: invoke('people:list'), get: invoke('people:get'), save: invoke('people:save'), remove: invoke('people:remove'), names: invoke('people:names'), assign: invoke('people:assign'), unassign: invoke('people:unassign'), merge: invoke('people:merge'), onChange: on('people:changed') },
+  insights: { get: invoke('insights:get'), run: invoke('insights:run'), onChange: on('insights:changed') },
+  stats: { dashboard: invoke('stats:dashboard'), onChange: on('stats:changed') },
+  graph: { get: invoke('graph:get'), edit: invoke('graph:edit') },
+  sync: { list: invoke('sync:list'), suggest: invoke('sync:suggest'), choose: invoke('sync:choose'), save: invoke('sync:save'), remove: invoke('sync:remove'), runAll: invoke('sync:runAll'), onDone: on('sync:done') },
+  wellbeing: { glass: invoke('wellbeing:glass') },
+  mcp: { info: invoke('mcp:info'), copy: invoke('mcp:copy') },
 });

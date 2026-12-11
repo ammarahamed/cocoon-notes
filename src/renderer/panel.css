@@ -120,3 +120,4 @@ body { overflow: hidden; background: var(--white); }
 :root[data-theme=dark] :is(.line, .voice-list) .who.c3 { color: #ff9f6b; } :root[data-theme=dark] :is(.line, .voice-list) .who.c4 { color: #6fb3ff; }
 :root[data-theme=dark] :is(.line, .voice-list) .who.c5 { color: #ff7fae; } :root[data-theme=dark] :is(.line, .voice-list) .who.c6 { color: #8fd69c; }
 :root[data-theme=dark] :is(.line, .voice-list) .who.c7 { color: #da8cf0; } :root[data-theme=dark] :is(.line, .voice-list) .who.c8 { color: #ffb45c; }
+.shots { flex-wrap: wrap; row-gap: 6px; }

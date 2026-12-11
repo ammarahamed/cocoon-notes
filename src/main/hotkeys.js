@@ -21,8 +21,46 @@ const HOLD_KEYS = () => hook ? {
   RightCtrl: hook.UiohookKey.CtrlRight,
   RightCmd: hook.UiohookKey.MetaRight,
   RightShift: hook.UiohookKey.ShiftRight,
+  LeftAlt: hook.UiohookKey.Alt,
+  LeftCtrl: hook.UiohookKey.Ctrl,
+  CapsLock: hook.UiohookKey.CapsLock,
   F13: hook.UiohookKey.F13,
 } : {};
+/* A key the person pressed in "Press a key" is stored as code:<keycode>. */
+const codeFor = (key) => {
+  if (!hook || !key) return 0;
+  if (key.startsWith('code:')) return Number(key.slice(5)) || 0;
+  return HOLD_KEYS()[key] || 0;
+};
+/* Keys people type with would start dictation mid-word: refuse them. */
+const TYPING = () => {
+  if (!hook) return new Set();
+  const K = hook.UiohookKey, out = new Set();
+  for (const [name, code] of Object.entries(K)) {
+    if (/^([A-Z]|[0-9]|Numpad\d|Space|Enter|Backspace|Tab|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|Backslash|BracketRight|Quote|Delete)$/.test(name)) out.add(code);
+  }
+  return out;
+};
+let recorder = null;
+/* Wait for the next key press and report it, for Settings › Talk key. */
+export function recordKey() {
+  if (!hook) return Promise.resolve({ error: 'Hold-to-talk isn’t available on this computer.' });
+  if (!startHook()) return Promise.resolve({ error: 'Cocoon Notes can’t hear the keyboard yet. Allow Accessibility access, then try again.' });
+  if (recorder) recorder.done({ cancelled: true });
+  return new Promise((resolve) => {
+    const t = setTimeout(() => finishRec({ cancelled: true }), 10000);
+    function finishRec(r) { clearTimeout(t); recorder = null; resolve(r); }
+    recorder = { done: finishRec };
+  });
+}
+function recorded(e) {
+  const K = hook.UiohookKey;
+  if (e.keycode === K.Escape) return recorder.done({ cancelled: true });
+  if (TYPING().has(e.keycode)) return recorder.done({ error: 'That key is used for typing. Pick one you don’t type with, such as Right Option, Caps Lock or F13.' });
+  const name = Object.keys(K).find((n) => K[n] === e.keycode) || 'Key ' + e.keycode;
+  const preset = Object.entries(HOLD_KEYS()).find(([, c]) => c === e.keycode);
+  recorder.done({ key: preset ? preset[0] : 'code:' + e.keycode, name });
+}
 
 export const defaultHoldKey = process.platform === 'win32' ? 'RightCtrl' : 'RightAlt';
 
@@ -57,7 +95,8 @@ export function cancel() {
 export const isRecording = () => state === 'recording';
 
 function onKeyDown(e) {
-  const code = HOLD_KEYS()[current.holdKey];
+  if (recorder) { recorded(e); return; }
+  const code = codeFor(current.holdKey);
   if (!code) return;
   if (e.keycode !== code) {
     /* The talk key used as a modifier (AltGr on many keyboards): stand down. */
@@ -76,7 +115,8 @@ function onKeyDown(e) {
   if (state === 'idle') { pressAt = Date.now(); begin('dictate', false); }
 }
 function onKeyUp(e) {
-  const code = HOLD_KEYS()[current.holdKey];
+  if (recorder) return;
+  const code = codeFor(current.holdKey);
   if (!code || e.keycode !== code) return;
   keyDown = false;
   if (state !== 'recording' || handsFree) return;
@@ -103,18 +143,18 @@ export function setupHotkeys(opts, h) {
       if (state === 'idle') begin('edit', true); else finish();
     });
   }
-  if (hook && current.holdKey && HOLD_KEYS()[current.holdKey]) {
-    if (!hookStarted) {
-      try {
-        hook.uIOhook.on('keydown', onKeyDown);
-        hook.uIOhook.on('keyup', onKeyUp);
-        hook.uIOhook.start();
-        hookStarted = true;
-      } catch { hookStarted = false; }
-    }
-    result.hold = hookStarted;
-  }
+  if (hook && codeFor(current.holdKey)) result.hold = startHook();
   return result;
+}
+let listening = false;
+function startHook() {
+  if (hookStarted) return true;
+  try {
+    if (!listening) { hook.uIOhook.on('keydown', onKeyDown); hook.uIOhook.on('keyup', onKeyUp); listening = true; }
+    hook.uIOhook.start();
+    hookStarted = true;
+  } catch { hookStarted = false; }
+  return hookStarted;
 }
 
 export function stopHotkeys() {

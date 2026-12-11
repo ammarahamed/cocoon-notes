@@ -1,10 +1,11 @@
 /* Every model the app can use, behind four calls: hear, notes, polish, ask.
  *
- * Hearing (speech to text): Cocoon Cloud (free, through mycocoon.life),
- * your own Gemini, ElevenLabs or OpenAI key, or a Whisper model running on
- * this computer. Writing (notes, dictation clean-up, questions): Cocoon Cloud,
- * your own Claude, Gemini or OpenAI key, or a local model through Ollama or
- * LM Studio. The prompts are the same file the website uses
+ * Hearing (speech to text): Cocoon Cloud (by request, through mycocoon.life),
+ * your own Gemini, ElevenLabs or OpenAI key, any OpenAI-compatible speech
+ * service, or a Whisper model running on this computer. Writing (notes,
+ * dictation clean-up, questions): Cocoon Cloud, your own Claude, Gemini,
+ * OpenAI or OpenRouter key, any OpenAI-compatible service, or a local model
+ * through Ollama or LM Studio. The prompts are the same file the website uses
  * (src/shared/_notetaker_prompts.js), so every engine fills a template the
  * same way. */
 import { app } from 'electron';
@@ -13,7 +14,8 @@ import { getSettings, getKey } from './store.js';
 import * as P from '../shared/_notetaker_prompts.js';
 import { TEMPLATE_BY_ID } from '../shared/_notetaker_templates.js';
 
-const COCOON_API = 'https://mycocoon.life/api/notetaker';
+/* Tests may point at a local copy of the endpoint; a normal run never can. */
+const COCOON_API = (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_API) || 'https://mycocoon.life/api/notetaker';
 const client = () => 'notes-desktop/' + app.getVersion();
 const b64 = (buf) => Buffer.from(buf).toString('base64');
 
@@ -41,7 +43,9 @@ export async function cocoon(op, body, timeoutMs = 60_000) {
     const code = data.error || 'http_' + res.status;
     const msg = data.message || {
       bad_code: 'Your Cocoon access code was not accepted. Check the email and code in Settings.',
-      quota: 'That is all the free Cocoon Cloud use for today.',
+      not_approved: 'Cocoon Cloud is by request. Ask for access in Settings, or use your own key.',
+      request_access: 'Cocoon Cloud is by request. Ask for access in Settings first.',
+      quota: 'That is all the Cocoon Cloud use for today.',
     }[code] || 'Cocoon Cloud said: ' + code;
     throw new EngineError(msg, code, res.status);
   }
@@ -119,14 +123,25 @@ async function geminiTranscribe(wav, { lang, smart, sourceText }) {
 }
 
 /* ── OpenAI-style chat (OpenAI, Ollama, LM Studio, any compatible server) ── */
-async function chat(base, key, model, system, text, images, maxTokens) {
+/* A key is only ever sent over https, or to this computer. */
+export function safeBase(base) {
+  const b = String(base || '').trim().replace(/\/+$/, '');
+  let u; try { u = new URL(b); } catch { throw new EngineError('The server address isn’t a web address. It should look like https://api.example.com/v1', 'bad_base'); }
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) throw new EngineError('Use an https:// address, so your key and your meetings are encrypted on the way (http is only for a server on this computer).', 'bad_base');
+  return b;
+}
+const OPENROUTER = 'https://openrouter.ai/api/v1';
+const OR_HEADERS = { 'HTTP-Referer': 'https://mycocoon.life/notes-app', 'X-Title': 'Cocoon Notes', 'X-OpenRouter-Title': 'Cocoon Notes' };
+
+async function chat(base, key, model, system, text, images, maxTokens, mustSee = false, opts = {}) {
   const content = images && images.length
     ? [...images.map((d) => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } })), { type: 'text', text }]
     : text;
   const send = (c) => fetch(base.replace(/\/+$/, '') + '/chat/completions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
-    body: JSON.stringify({ model, max_completion_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: c }] }),
+    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}), ...(opts.headers || {}) },
+    body: JSON.stringify({ model, [opts.tokenField || 'max_completion_tokens']: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: c }] }),
     signal: AbortSignal.timeout(240_000),
   });
   let res;
@@ -134,7 +149,10 @@ async function chat(base, key, model, system, text, images, maxTokens) {
     throw new EngineError('Could not reach ' + base + '. ' + (/localhost|127\.0\.0\.1/.test(base) ? 'Is Ollama or LM Studio running?' : ''), 'offline');
   }
   /* A text-only local model refuses images: try again without them. */
-  if (!res.ok && images && images.length && res.status < 500) res = await send(text);
+  if (!res.ok && images && images.length && res.status < 500) {
+    if (mustSee) throw new EngineError(model + ' can’t read pictures. In Models, choose one that does (OpenRouter lists it as “reads pictures”).', 'no_vision', res.status);
+    res = await send(text);
+  }
   if (!res.ok) {
     const t = (await res.text()).slice(0, 200);
     if (res.status === 401) throw new EngineError('The API key was not accepted.', 'bad_key', 401);
@@ -176,8 +194,12 @@ async function claude(model, system, text, images, maxTokens) {
 
 /* One call for every writing engine. `fast` picks the quick model of each
    family for dictation, where a second matters more than depth. */
-async function write({ system, text, images, maxTokens = 4096, fast = false }) {
+async function write({ system, text, images, maxTokens = 4096, fast = false, mustSee = false }) {
   const s = getSettings();
+  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_WRITE) {
+    if (process.env.COCOON_NOTES_LOG_PROMPTS) console.log('[prompt] images=' + (images || []).length + ' ' + String(text).slice(0, 4000).replace(/\n/g, ' ⏎ '));
+    return (await import('../../scripts/script-write.mjs')).write(process.env.COCOON_NOTES_WRITE, system);
+  }
   switch (s.write) {
     case 'claude':
       return claude(fast ? 'claude-haiku-5-5' : s.claudeModel, system, text, images, fast ? 2048 : Math.max(maxTokens, 8192));
@@ -189,9 +211,19 @@ async function write({ system, text, images, maxTokens = 4096, fast = false }) {
     }
     case 'openai':
       if (!await getKey('openai')) throw new EngineError('Add your OpenAI API key in Settings › Models.', 'no_key');
-      return chat('https://api.openai.com/v1', await getKey('openai'), fast ? 'gpt-6-luna' : s.openaiModel, system, text, images, maxTokens);
+      return chat('https://api.openai.com/v1', await getKey('openai'), fast ? 'gpt-6-luna' : s.openaiModel, system, text, images, maxTokens, mustSee);
+    case 'openrouter': {
+      const key = await getKey('openrouter');
+      if (!key) throw new EngineError('Add your OpenRouter key in Settings › Your own API keys.', 'no_key');
+      if (!s.openrouterModel) throw new EngineError('Choose an OpenRouter model in Models.', 'no_model');
+      return chat(OPENROUTER, key, s.openrouterModel, system, text, images, maxTokens, mustSee, { tokenField: 'max_tokens', headers: OR_HEADERS });
+    }
+    case 'custom': {
+      if (!s.customModel) throw new EngineError('Add the model name for your service in Models.', 'no_model');
+      return chat(safeBase(s.customBase), await getKey('custom'), s.customModel, system, text, images, maxTokens, mustSee, { tokenField: 'max_tokens' });
+    }
     case 'local':
-      return chat(s.localBase, await getKey('local'), s.localModel, system, text, images, maxTokens);
+      return chat(s.localBase, await getKey('local'), s.localModel, system, text, images, maxTokens, mustSee);
     default:
       throw new EngineError('Unknown writing engine ' + s.write, 'bad_engine');
   }
@@ -202,9 +234,15 @@ let localHearFn = null;   // set by main.js: runs Whisper in the hidden engine w
 export function setLocalHear(fn) { localHearFn = fn; }
 
 const ISO3 = { si: 'sin', ta: 'tam', en: 'eng' };
+/* What each meeting language means to the writing prompts. */
+const langOpts = (lang) => ({ mixed: P.isLankan(lang), other: P.otherLang(lang) });
 
-export async function hear({ wav, lang, script, prev, purpose, smart, sourceText }) {
-  const s = getSettings();
+export async function hear({ wav, lang, script, prev, purpose, smart, sourceText, names }) {
+  /* Names known for this meeting (an imported recording, once you've said
+     who's who) help the model spell them; they go with the user's words. */
+  const base = getSettings();
+  const extra = (Array.isArray(names) ? names : []).map((n) => String(n).replace(/[,;\n]/g, ' ').trim()).filter(Boolean).slice(0, 40);
+  const s = extra.length ? { ...base, vocab: extra.join(', ') + (base.vocab ? ', ' + base.vocab : '') } : base;
   lang = P.LANG_MODES.includes(lang) ? lang : s.lang;
   script = script || s.script;
   const buf = Buffer.from(wav);
@@ -237,7 +275,7 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
       const form = new FormData();
       form.append('model_id', 'scribe_v3');
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'clip.wav');
-      if (ISO3[lang]) form.append('language_code', ISO3[lang]);
+      if (ISO3[lang] || P.WORLD_LANGS[lang]) form.append('language_code', ISO3[lang] || lang);
       form.append('tag_audio_events', 'false');
       const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
         method: 'POST', headers: { 'xi-api-key': key }, body: form, signal: AbortSignal.timeout(45_000),
@@ -253,7 +291,7 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
       const form = new FormData();
       form.append('model', s.openaiHear || 'gpt-transcribe');
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'clip.wav');
-      if (lang !== 'mix') form.append('language', lang);
+      if (lang !== 'mix' && lang !== 'any') form.append('language', lang);
       if (s.vocab) form.append('prompt', s.vocab.slice(0, 600));
       const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
         method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form, signal: AbortSignal.timeout(45_000),
@@ -262,6 +300,24 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
       if (!res.ok) throw new EngineError('OpenAI: ' + res.status + ' ' + (await res.text()).slice(0, 160), 'stt_failed', res.status);
       const data = await res.json();
       return { text: String(data.text || '').trim(), engine: 'openai', model: s.openaiHear };
+    }
+    case 'custom': {
+      /* Any service with an OpenAI-style /audio/transcriptions endpoint. */
+      if (!s.customHearModel) throw new EngineError('Add the speech model name for your service in Models.', 'no_model');
+      const key = await getKey('custom');
+      const form = new FormData();
+      form.append('model', s.customHearModel);
+      form.append('file', new Blob([buf], { type: 'audio/wav' }), 'clip.wav');
+      if (lang !== 'mix' && lang !== 'any') form.append('language', lang);
+      if (s.vocab) form.append('prompt', s.vocab.slice(0, 600));
+      let res;
+      try {
+        res = await fetch(safeBase(s.customBase) + '/audio/transcriptions', { method: 'POST', headers: key ? { Authorization: 'Bearer ' + key } : {}, body: form, signal: AbortSignal.timeout(45_000) });
+      } catch (e) { if (e instanceof EngineError) throw e; throw new EngineError('Could not reach ' + s.customBase + '.', 'offline'); }
+      if (res.status === 401) throw new EngineError('Your service did not accept the key.', 'bad_key', 401);
+      if (!res.ok) throw new EngineError(s.customHearModel + ': ' + res.status + ' ' + (await res.text()).slice(0, 160), 'stt_failed', res.status);
+      const data = await res.json();
+      return { text: String(data.text || '').trim(), engine: 'custom', model: s.customHearModel };
     }
     case 'local': {
       if (!localHearFn) throw new EngineError('The local model is not ready yet.', 'local_not_ready');
@@ -289,7 +345,7 @@ export async function notes({ transcript, myNotes, images, title, date, duration
     ? { id: 'custom', custom: true, focus: 'a meeting', skeleton: templateText }
     : (() => { const t = TEMPLATE_BY_ID[template] || TEMPLATE_BY_ID.general; return { id: t.id, custom: false, focus: t.focus, skeleton: t.skeleton }; })();
   const o = {
-    title, date, duration, vocab: s.vocab, notesLang: s.notesLang, mixed: (lang || s.lang) !== 'en',
+    title, date, duration, vocab: s.vocab, notesLang: s.notesLang, ...langOpts(lang || s.lang),
     speakers: true, myNotes, images: shots.length ? shots : null, people: people || '', agenda: agenda || '',
   };
   const text = await write({ system: P.notesSystem(tpl, o), text: P.notesUserText(transcript, o), images: shots, maxTokens: 8192 });
@@ -321,7 +377,7 @@ export async function ask({ question, transcript, myNotes, images, lang, people 
     const r = await cocoon('ask', { question, transcript, myNotes, images: shots, lang: lang || s.lang, vocab: s.vocab.slice(0, 300), people: people || '' }, 60_000);
     return r.answer;
   }
-  const o = { mixed: (lang || s.lang) !== 'en', vocab: s.vocab, images: shots.length > 0 };
+  const o = { ...langOpts(lang || s.lang), vocab: s.vocab, images: shots.length > 0 };
   return P.cleanPolished(await write({ system: P.askSystem(o), text: P.askUserText(transcript, myNotes, question, people), images: shots, maxTokens: 1500 }));
 }
 
@@ -335,15 +391,59 @@ export async function speakers({ transcript, voices, people, agenda, lang }) {
     const r = await cocoon('speakers', { transcript, voices, people, agenda, lang: lang || s.lang }, 40_000);
     return r.assign || [];
   }
-  const o = { mixed: (lang || s.lang) !== 'en' };
+  const o = langOpts(lang || s.lang);
   const text = await write({ system: P.speakersSystem(o), text: P.speakersUserText({ people, agenda, voices, transcript }), maxTokens: 1024, fast: true });
   return P.parseSpeakers(text);
+}
+
+/* After the notes: topics, each person's part, updated personas. */
+export async function insights({ title, people, transcript, notes, personas, lang }) {
+  const s = getSettings();
+  if (s.write === 'cocoon') {
+    const r = await cocoon('insights', { title, people, transcript, notes, personas, lang: lang || s.lang }, 70_000);
+    return r.insights || null;
+  }
+  const o = langOpts(lang || s.lang);
+  const text = await write({ system: P.insightsSystem(o), text: P.insightsUserText({ title, people, transcript: transcript.slice(-60_000), notes: (notes || '').slice(0, 12_000), personas }), maxTokens: 4096 });
+  return P.parseInsights(text);
+}
+
+/* A sketch or photo the user added, read into text for the notes. */
+export async function see({ image, kind, legend, title, caption, meeting }) {
+  const s = getSettings();
+  if (s.write === 'cocoon') {
+    const r = await cocoon('see', { image, kind, legend, title, caption, meeting }, 60_000);
+    return P.cleanSee(r.text);
+  }
+  return P.cleanSee(await write({ system: P.seeSystem({ kind, legend }), text: P.seeUserText({ title, caption, meeting }), images: [image], maxTokens: 1500, mustSee: true }));
+}
+
+/* OpenRouter's model list, so nobody types a model name from memory. Kept an
+   hour. What each model takes in decides whether it can read pictures. */
+let orModels = null;
+export async function openrouterModels() {
+  if (orModels && Date.now() - orModels.at < 3600_000) return orModels.list;
+  const key = await getKey('openrouter');
+  const r = await fetch(OPENROUTER + '/models', { headers: { ...(key ? { Authorization: 'Bearer ' + key } : {}), ...OR_HEADERS }, signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new EngineError('Couldn’t load OpenRouter’s models (' + r.status + ').', 'or_models', r.status);
+  const data = (await r.json()) || {};
+  const list = (Array.isArray(data.data) ? data.data : []).filter((m) => m && typeof m.id === 'string').map((m) => {
+    const ins = (m.architecture && m.architecture.input_modalities) || null;
+    const outs = (m.architecture && m.architecture.output_modalities) || null;
+    const p = m.pricing || {};
+    const perM = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) * 1e6 : null);
+    return { id: m.id.slice(0, 120), name: String(m.name || m.display_name || m.id).slice(0, 120),
+      images: ins ? ins.includes('image') : null, text: outs ? outs.includes('text') : true,
+      inPrice: perM(p.prompt), outPrice: perM(p.completion), context: m.context_length || m.max_input_tokens || null };
+  }).filter((m) => m.text !== false);
+  orModels = { at: Date.now(), list };
+  return list;
 }
 
 /* ── key checks for Settings ── */
 export async function testKey(name) {
   const key = await getKey(name);
-  if (!key && name !== 'local') return { ok: false, message: 'No key saved.' };
+  if (!key && name !== 'local' && name !== 'custom') return { ok: false, message: 'No key saved.' };
   try {
     if (name === 'anthropic') {
       await new Anthropic({ apiKey: key }).messages.create({ model: 'claude-haiku-5-5', max_tokens: 16, messages: [{ role: 'user', content: 'Reply with OK.' }] });
@@ -356,6 +456,16 @@ export async function testKey(name) {
     } else if (name === 'elevenlabs') {
       const r = await fetch('https://api.elevenlabs.io/v1/user', { headers: { 'xi-api-key': key } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
+    } else if (name === 'openrouter') {
+      const r = await fetch(OPENROUTER + '/key', { headers: { Authorization: 'Bearer ' + key, ...OR_HEADERS } });
+      if (!r.ok) throw new Error(r.status === 401 ? 'OpenRouter did not accept that key.' : 'HTTP ' + r.status);
+      const d = ((await r.json()) || {}).data || {};
+      const left = d.limit_remaining != null ? ' $' + Number(d.limit_remaining).toFixed(2) + ' left on this key.' : '';
+      return { ok: true, message: 'Works ✓' + left };
+    } else if (name === 'custom') {
+      const s = getSettings();
+      const r = await fetch(safeBase(s.customBase) + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {} });
+      if (!r.ok) throw new Error(r.status === 401 ? 'Your service did not accept that key.' : 'HTTP ' + r.status);
     } else if (name === 'local') {
       const s = getSettings();
       const r = await fetch(s.localBase.replace(/\/+$/, '') + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {} });

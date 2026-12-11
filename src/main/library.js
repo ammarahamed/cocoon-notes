@@ -85,7 +85,7 @@ export function shotsForModel(id, max = 6) {
   const d = dirOf(id);
   const m = readJson(path.join(d, 'meeting.json'), {});
   const kept = (m.shots || []).filter((s) => s.use !== false);
-  const pick = kept.length <= max ? kept : Array.from({ length: max }, (_, i) => kept[Math.round(i * (kept.length - 1) / (max - 1))]);
+  const pick = max <= 0 ? [] : kept.length <= max ? kept : max === 1 ? [kept[kept.length - 1]] : Array.from({ length: max }, (_, i) => kept[Math.round(i * (kept.length - 1) / (max - 1))]);
   return pick.map((s) => { try { return fs.readFileSync(path.join(d, s.file)).toString('base64'); } catch { return null; } }).filter(Boolean);
 }
 
@@ -120,7 +120,8 @@ export function list(query) {
       if (!hay.includes(q)) continue;
     }
     const firstLine = notes.split('\n').find((l) => l.trim() && !/^#/.test(l)) || '';
-    out.push({ id: name, title: meta.title || name.slice(16) || 'Meeting', started: meta.started, duration: meta.duration, hasNotes: !!notes.trim(), preview: firstLine.replace(/[*_#>`-]/g, '').trim().slice(0, 140), shots: (meta.shots || []).length });
+    out.push({ id: name, title: meta.title || name.slice(16) || 'Meeting', started: meta.started, duration: meta.duration, hasNotes: !!notes.trim(), preview: firstLine.replace(/[*_#>`-]/g, '').trim().slice(0, 140), shots: (meta.shots || []).length,
+      imported: meta.source && meta.source.kind === 'file' ? { name: meta.source.name, status: meta.source.status } : null });
   }
   return out.sort((a, b) => String(b.started).localeCompare(String(a.started)));
 }
@@ -130,3 +131,104 @@ export async function remove(id) {
 }
 export function reveal(id) { shell.showItemInFolder(path.join(dirOf(id), 'notes.md')); }
 export function openRoot() { shell.openPath(root()); }
+
+/* ── Sketches and photos the user adds to a meeting ──
+   sketches/001.jpg (+ 001.json, the strokes, so a sketch can be edited)
+   photos/001.jpg  (re-encoded by the app: no location or camera data)
+   Each has `text`: what the AI read in it, which goes into the notes. */
+const PIC = { sketch: { list: 'sketches', dir: 'sketches' }, photo: { list: 'photos', dir: 'photos' } };
+const MAX_PIC = 20 * 1024 * 1024, MAX_STROKES = 6 * 1024 * 1024;
+const isJpeg = (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+const cleanS = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
+function picKind(kind) { const k = PIC[kind]; if (!k) throw new Error('Unknown picture kind.'); return k; }
+function picBytes(jpeg) {
+  const buf = Buffer.from(jpeg instanceof Uint8Array ? jpeg : typeof jpeg === 'string' ? Buffer.from(jpeg, 'base64') : []);
+  if (!isJpeg(buf)) throw new Error('That isn’t a picture Cocoon Notes can keep.');
+  if (buf.length > MAX_PIC) throw new Error('That picture is too big (over 20 MB).');
+  return buf;
+}
+function strokesText(strokes) {
+  const t = JSON.stringify(strokes || null);
+  if (t.length > MAX_STROKES) throw new Error('That sketch is too big to keep its strokes.');
+  return t;
+}
+export function addPicture(id, kind, jpeg, meta = {}) {
+  const k = picKind(kind), d = dirOf(id), buf = picBytes(jpeg);
+  fs.mkdirSync(path.join(d, k.dir), { recursive: true });
+  const m = readJson(path.join(d, 'meeting.json'), {});
+  const list = m[k.list] || [];
+  let n = list.length + 1, file;
+  do { file = k.dir + '/' + String(n++).padStart(3, '0') + '.jpg'; } while (fs.existsSync(path.join(d, file)));
+  fs.writeFileSync(path.join(d, file), buf);
+  const entry = { file, at: new Date().toISOString(), t: Number.isFinite(meta.t) ? meta.t : null, title: cleanS(meta.title, 120), caption: cleanS(meta.caption, 600),
+    name: cleanS(meta.name, 200), w: Number(meta.w) || 0, h: Number(meta.h) || 0, text: '', readAt: null, readError: null, use: true };
+  if (kind === 'sketch') { entry.strokes = file.replace(/\.jpg$/, '.json'); fs.writeFileSync(path.join(d, entry.strokes), strokesText(meta.strokes)); }
+  list.push(entry);
+  update(id, { [k.list]: list });
+  return { index: list.length - 1, entry };
+}
+/* A sketch edited again: same place in the list, new picture, read again. */
+export function replaceSketch(id, index, jpeg, strokes) {
+  const d = dirOf(id), buf = picBytes(jpeg);
+  const m = readJson(path.join(d, 'meeting.json'), {});
+  const e = (m.sketches || [])[index];
+  if (!e) throw new Error('That sketch is gone.');
+  fs.writeFileSync(path.join(d, e.file), buf);
+  fs.writeFileSync(path.join(d, e.strokes || e.file.replace(/\.jpg$/, '.json')), strokesText(strokes));
+  Object.assign(e, { text: '', readAt: null, readError: null, edited: new Date().toISOString() });
+  update(id, { sketches: m.sketches });
+  return { index, entry: e };
+}
+export function updatePicture(id, kind, index, patch = {}) {
+  const k = picKind(kind), d = dirOf(id);
+  const m = readJson(path.join(d, 'meeting.json'), {});
+  const e = (m[k.list] || [])[index];
+  if (!e) throw new Error('That picture is gone.');
+  if ('title' in patch) e.title = cleanS(patch.title, 120);
+  if ('caption' in patch) e.caption = cleanS(patch.caption, 600);
+  if ('text' in patch) e.text = String(patch.text || '').slice(0, 6000);
+  if ('use' in patch) e.use = !!patch.use;
+  if ('readAt' in patch) e.readAt = patch.readAt || null;
+  if ('readError' in patch) e.readError = patch.readError ? cleanS(patch.readError, 300) : null;
+  update(id, { [k.list]: m[k.list] });
+  return e;
+}
+export async function removePicture(id, kind, index) {
+  const k = picKind(kind), d = dirOf(id);
+  const m = readJson(path.join(d, 'meeting.json'), {});
+  const list = m[k.list] || [];
+  const e = list[index];
+  if (!e) return false;
+  for (const f of [e.file, e.strokes].filter(Boolean)) { try { await shell.trashItem(path.join(d, f)); } catch { /* already gone */ } }
+  list.splice(index, 1);
+  update(id, { [k.list]: list });
+  return true;
+}
+export function pictureBase64(id, kind, index) {
+  const k = picKind(kind), d = dirOf(id);
+  const e = (readJson(path.join(d, 'meeting.json'), {})[k.list] || [])[index];
+  if (!e) throw new Error('That picture is gone.');
+  return { data: fs.readFileSync(path.join(d, e.file)).toString('base64'), entry: e };
+}
+export function sketchStrokes(id, index) {
+  const d = dirOf(id);
+  const e = (readJson(path.join(d, 'meeting.json'), {}).sketches || [])[index];
+  if (!e) return null;
+  try { return JSON.parse(fs.readFileSync(path.join(d, e.strokes || e.file.replace(/\.jpg$/, '.json')), 'utf8')); } catch { return null; }
+}
+/* What the AI read in the sketches and photos, for the notes and questions. */
+export function picturesText(m) {
+  const clock = (t) => Number.isFinite(t) && t != null ? ' at ' + String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0') : '';
+  const out = [];
+  (m.sketches || []).forEach((e, i) => { if (e.use !== false && e.text) out.push('Sketch ' + (i + 1) + clock(e.t) + (e.title ? ' (' + e.title + ')' : '') + ':\n' + e.text); });
+  (m.photos || []).forEach((e, i) => { if (e.use !== false && e.text) out.push('Photo ' + (i + 1) + clock(e.t) + (e.title ? ' (' + e.title + ')' : '') + (e.caption ? ', the user’s note: ' + e.caption : '') + ':\n' + e.text); });
+  return out.length ? 'PICTURES THE USER ADDED (read by AI; colour codes, arrows and highlights kept):\n\n' + out.join('\n\n') : '';
+}
+/* The kept sketches and photos first (the user made or chose them), then screenshots. */
+export function picturesForModel(id, max = 6) {
+  const d = dirOf(id);
+  const m = readJson(path.join(d, 'meeting.json'), {});
+  const mine = [...(m.sketches || []), ...(m.photos || [])].filter((e) => e.use !== false).slice(-max);
+  const read = (f) => { try { return fs.readFileSync(path.join(d, f)).toString('base64'); } catch { return null; } };
+  return [...mine.map((e) => read(e.file)).filter(Boolean), ...shotsForModel(id, max - mine.length)].slice(0, max);
+}

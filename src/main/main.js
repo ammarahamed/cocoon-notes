@@ -10,17 +10,25 @@
  *   engine  hidden; runs Whisper on this computer when a local model is used
  */
 import { app, BrowserWindow, ipcMain, protocol, net, session, desktopCapturer, screen, shell, dialog,
-  Tray, Menu, nativeImage, Notification, systemPreferences, globalShortcut } from 'electron';
+  Tray, Menu, nativeImage, Notification, systemPreferences, globalShortcut, clipboard } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getSettings, setSettings, setKey, keyStatus } from './store.js';
 import * as engines from './engines.js';
 import * as lib from './library.js';
 import * as sys from './system.js';
-import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable } from './hotkeys.js';
+import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable, recordKey } from './hotkeys.js';
 import { NOTE_TEMPLATES } from '../shared/_notetaker_templates.js';
+import * as people from './people.js';
+import * as insights from './insights.js';
+import * as sync from './sync.js';
+import * as reminders from './reminders.js';
+import * as mapedits from './mapedits.js';
+import * as recordings from './recordings.js';
+const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isMac = process.platform === 'darwin';
@@ -60,19 +68,34 @@ function serve(rootDir, rel, extraHeaders = {}) {
   const file = path.resolve(rootDir, '.' + path.sep + rel);
   if (!file.startsWith(path.resolve(rootDir) + path.sep)) return new Response('Not found', { status: 404 });
   try {
-    const body = fs.readFileSync(file);
-    return new Response(body, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', ...extraHeaders } });
+    const st = fs.statSync(file);
+    if (!st.isFile()) return new Response('Not found', { status: 404 });
+    const headers = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'content-length': String(st.size), ...extraHeaders };
+    /* Big files (a kept recording) are streamed, not read into memory whole. */
+    if (st.size > 8 * 1024 * 1024) return new Response(Readable.toWeb(fs.createReadStream(file)), { headers });
+    return new Response(fs.readFileSync(file), { headers });
   } catch { return new Response('Not found', { status: 404 }); }
 }
 
 function registerProtocol() {
   /* app://ui/…        the app's own files (src/)
-     app://meetings/…  screenshots in the user's meetings folder
+     app://meetings/…  pictures and kept recordings in the user's meetings folder
      app://brand/…     the user's own logo (Settings › Appearance) */
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-    if (u.host === 'meetings') return serve(getSettings().meetingsDir, rel);
+    if (u.host === 'meetings') {
+      /* Only a meeting's pictures and its kept recording are served this way;
+         notes, transcripts and meeting.json are read through the app itself. */
+      const parts = rel.split('/');
+      const media = parts.length === 3 && (
+        (/^(screenshots|sketches|photos)$/.test(parts[1]) && /^[\w-]+\.(jpe?g|png|webp)$/i.test(parts[2])) ||
+        (parts[1] === 'recording' && !parts[2].startsWith('.')));
+      if (!media) return new Response('Not found', { status: 404 });
+      /* The app's own screens may draw a picture into a sketch (a canvas). */
+      const cors = req.headers.get('origin') === 'app://ui' ? { 'Access-Control-Allow-Origin': 'app://ui', Vary: 'Origin' } : {};
+      return serve(getSettings().meetingsDir, rel, cors);
+    }
     if (u.host === 'brand') return serve(brandDir(), rel);
     if (u.host === 'ui') {
       /* The engine page needs cross-origin isolation for multi-threaded wasm,
@@ -492,6 +515,7 @@ ipcMain.handle('dict:audio', async (_, { wavs, seconds }) => {
     setTimeout(() => win.pill && !isRecording() && win.pill.hide(), 900);
   }
 });
+ipcMain.handle('dict:recordKey', () => recordKey());
 ipcMain.on('dict:cancelled', () => { cancelDictation(); win.pill && win.pill.hide(); });
 
 function applyHotkeys() {
@@ -513,7 +537,9 @@ function applyHotkeys() {
 let appShortcuts = [];
 
 /* ── IPC: settings and keys ── */
-ipcMain.handle('settings:get', () => ({ ...getSettings(), platform: process.platform, version: app.getVersion(), hookAvailable: hookAvailable() }));
+/* Settings as the windows see them: with the platform and version. */
+const fullSettings = () => ({ ...getSettings(), platform: process.platform, version: app.getVersion(), hookAvailable: hookAvailable() });
+ipcMain.handle('settings:get', () => fullSettings());
 ipcMain.handle('settings:set', (_, patch) => {
   const before = getSettings();
   const s = setSettings(patch);
@@ -525,21 +551,34 @@ ipcMain.handle('settings:set', (_, patch) => {
   if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin, openAsHidden: true });
   if ('autoShots' in patch && meeting) (s.autoShots ? startAutoShots() : stopAutoShots());
   if (before.meetingsDir !== s.meetingsDir) broadcast('meetings:changed');
-  broadcast('settings:changed', s);
+  if (patch.mcp && patch.mcp.enabled) { try { installMcp(); } catch { /* shown in Settings */ } }
+  broadcast('settings:changed', fullSettings());
   updateTray();
-  return s;
+  return fullSettings();
 });
 ipcMain.handle('keys:status', () => keyStatus());
 ipcMain.handle('keys:set', async (_, { name, value }) => { await setKey(name, value); return keyStatus(); });
 ipcMain.handle('keys:test', (_, name) => engines.testKey(name));
+ipcMain.handle('openrouter:models', async () => { try { return { ok: true, models: await engines.openrouterModels() }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('cocoon:signup', async (_, { email }) => {
   setSettings({ cocoonEmail: String(email || '').trim() });
-  return engines.cocoon('signup', { email: String(email || '').trim(), source: 'desktop' });
+  try { return await engines.cocoon('signup', { email: String(email || '').trim(), source: 'desktop' }); } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
+/* Cocoon Cloud in the app is by request: this asks; Cocoon emails a code once approved. */
+ipcMain.handle('cocoon:request', async (_, { email, name, org, reason }) => {
+  const clean = (v, n) => String(v || '').trim().slice(0, n);
+  setSettings({ cocoonEmail: clean(email, 200) });
+  try { return await engines.cocoon('request', { email: clean(email, 200), name: clean(name, 120), org: clean(org, 160), reason: clean(reason, 1000) }); } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+ipcMain.handle('cocoon:disconnect', async () => { await setKey('cocoonCode', ''); return keyStatus(); });
 ipcMain.handle('cocoon:verify', async (_, { email, code }) => {
   setSettings({ cocoonEmail: String(email || '').trim() });
   if (code) await setKey('cocoonCode', String(code).trim());
-  try { return await engines.cocoon('verify', {}); } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+  try { return await engines.cocoon('verify', {}); } catch (e) {
+    /* A code that was just typed and refused isn't kept: Settings would call it connected. */
+    if (code && e.code !== 'offline') await setKey('cocoonCode', '');
+    return { ok: false, error: e.code, message: e.message };
+  }
 });
 ipcMain.handle('templates:list', () => {
   const s = getSettings();
@@ -550,12 +589,12 @@ ipcMain.handle('templates:list', () => {
 /* ── IPC: meetings ── */
 ipcMain.handle('meeting:start', (_, o) => startMeeting(o || {}).then((m) => ({ ok: true, ...m, autoShot: undefined }), (e) => ({ ok: false, error: e.code, message: e.message })));
 ipcMain.handle('meeting:current', () => meeting && { id: meeting.id, started: meeting.started, lang: meeting.lang, template: meeting.template, title: meeting.title });
-ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at }) => {
+ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at, names }) => {
   /* Tests only: a scripted meeting stands in for the speech model
      (scripts/script-hear.mjs, which is not part of the installed app). */
   if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_SCRIPT) return (await import('../../scripts/script-hear.mjs')).hear(process.env.COCOON_NOTES_SCRIPT, wav, at);
   try {
-    const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: 'meeting' });
+    const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: 'meeting', names });
     return { ok: true, text: r.text, engine: r.engine, model: r.model };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
@@ -566,7 +605,14 @@ ipcMain.handle('meeting:shot', () => takeShot('manual').then((r) => ({ ok: true,
 ipcMain.handle('meeting:shotUse', (_, { id, index, use }) => { lib.setShotUse(id, index, use); return true; });
 ipcMain.handle('meeting:end', () => endMeeting());
 /* ── who is speaking ── */
-const peopleText = (m) => (Array.isArray(m.people) ? m.people : []).map((p) => p.name + (p.role ? ' — ' + p.role : '')).join('\n');
+/* The meeting's people list, filled in from People: role and company when
+   the list has none, and other spellings of the name. Never contact details. */
+const peopleText = (m) => (Array.isArray(m.people) ? m.people : []).map((p) => {
+  const k = people.isRealName(p.name) ? insights.personIn(m, p.name) : null;
+  const role = p.role || (k ? [k.role, k.company].filter(Boolean).join(', ') : '');
+  const aka = k && k.aka.length ? ' (also ' + k.aka.join(', ') + ')' : '';
+  return p.name + aka + (role ? ' — ' + role : '');
+}).join('\n');
 ipcMain.handle('meeting:speakers', async (_, { id, transcript, voices }) => {
   const m = lib.get(id);
   try {
@@ -613,7 +659,7 @@ ipcMain.handle('meeting:notes', async (_, { id, template, templateText }) => {
   const custom = (s.customTemplates || []).find((t) => t.id === template);
   try {
     const r = await engines.notes({
-      transcript: m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 6),
+      transcript: m.transcript, myNotes: await withPictures(id, m), images: lib.picturesForModel(id, 6).map(fitForModel),
       title: m.title, date: (m.started || '').slice(0, 10), duration: Math.round((m.duration || 0) / 60),
       template: custom ? 'custom' : template, templateText: custom ? custom.text : templateText, lang: m.lang,
       people: peopleText(m), agenda: m.agenda || '',
@@ -621,13 +667,14 @@ ipcMain.handle('meeting:notes', async (_, { id, template, templateText }) => {
     lib.writeFile(id, 'notes.md', r.notes);
     lib.update(id, { template: template || m.template, engine: r.engine, notedAt: new Date().toISOString() });
     broadcast('meetings:changed');
+    afterNotes(id);
     return { ok: true, notes: r.notes, engine: r.engine };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
 ipcMain.handle('meeting:ask', async (_, { id, question, transcript }) => {
   const m = lib.get(id);
   try {
-    const answer = await engines.ask({ question, transcript: transcript || m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 3), lang: m.lang, people: peopleText(m) });
+    const answer = await engines.ask({ question, transcript: transcript || m.transcript, myNotes: [m.myNotes, lib.picturesText(m)].filter(Boolean).join('\n\n'), images: lib.picturesForModel(id, 3).map(fitForModel), lang: m.lang, people: peopleText(m) });
     return { ok: true, answer };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
@@ -635,9 +682,226 @@ ipcMain.handle('meeting:saveNotes', (_, { id, text }) => { lib.writeFile(id, 'no
 ipcMain.handle('meetings:list', (_, q) => lib.list(q));
 ipcMain.handle('meeting:get', (_, id) => {
   const m = lib.get(id);
-  return { ...m, shots: m.shots.map((s) => ({ ...s, url: 'app://meetings/' + encodeURIComponent(id) + '/' + s.file })) };
+  const url = (f, v) => 'app://meetings/' + encodeURIComponent(id) + '/' + f + (v ? '?v=' + encodeURIComponent(v) : '');
+  return { ...m, shots: m.shots.map((s) => ({ ...s, url: url(s.file) })),
+    sketches: (m.sketches || []).map((e) => ({ ...e, url: url(e.file, e.edited || e.at), reading: reading.has(id + '|' + e.file) })),
+    photos: (m.photos || []).map((e) => ({ ...e, url: url(e.file), reading: reading.has(id + '|' + e.file) })) };
 });
-ipcMain.handle('meeting:remove', async (_, id) => { await lib.remove(id); broadcast('meetings:changed'); return true; });
+
+/* ── Sketches and photos: kept in the meeting folder, read into text ── */
+const reading = new Map();   // id|file → the read in progress
+const LIST = { sketch: 'sketches', photo: 'photos' };
+function readPicture(id, kind, file) {
+  const key = id + '|' + file;
+  if (reading.has(key)) return reading.get(key);
+  const job = (async () => {
+    const at = () => (lib.get(id)[LIST[kind]] || []).findIndex((e) => e.file === file);
+    try {
+      const i = at();
+      if (i < 0) return;
+      const { data, entry } = lib.pictureBase64(id, kind, i);
+      const m = lib.get(id), s = getSettings();
+      const text = await engines.see({ image: fitForModel(data), kind, legend: sketchLegend(s), title: entry.title, caption: entry.caption, meeting: m.title });
+      const j = at();
+      if (j >= 0) lib.updatePicture(id, kind, j, { text, readAt: new Date().toISOString(), readError: null });
+    } catch (e) {
+      const j = (() => { try { return at(); } catch { return -1; } })();
+      if (j >= 0) lib.updatePicture(id, kind, j, { readError: e.message || String(e) });
+    } finally { reading.delete(key); broadcast('pictures:changed', { id }); }
+  })();
+  reading.set(key, job);
+  broadcast('pictures:changed', { id });
+  return job;
+}
+function sketchLegend(s) {
+  const l = (s.sketch && s.sketch.legend) || {};
+  const parts = Object.entries(l).filter(([, v]) => String(v || '').trim()).map(([k, v]) => k + ': ' + String(v).trim().slice(0, 60));
+  return parts.length ? parts.join('; ') : '';
+}
+/* The notes wait (a little) for pictures still being read. */
+async function withPictures(id, m) {
+  const mine = [...reading.entries()].filter(([k]) => k.startsWith(id + '|')).map(([, p]) => p);
+  if (mine.length) { await Promise.race([Promise.allSettled(mine), new Promise((r) => setTimeout(r, 45_000))]); m = lib.get(id); }
+  return [m.myNotes, lib.picturesText(m)].filter(Boolean).join('\n\n');
+}
+const tryP = (fn) => async (_, o) => { try { return { ok: true, ...(await fn(o || {})) }; } catch (e) { return { ok: false, message: e.message || String(e) }; } };
+const liveT = (id) => (meeting && meeting.id === id ? Math.round((Date.now() - meeting.started) / 1000) : null);
+ipcMain.handle('pictures:add', tryP(async ({ id, kind, jpeg, strokes, title, caption, name, w, h }) => {
+  if (!LIST[kind]) throw new Error('Unknown picture kind.');
+  const r = lib.addPicture(id, kind, jpeg, { t: liveT(id), strokes, title, caption, name, w, h });
+  if (kind === 'photo' || (strokes && strokes.items && strokes.items.length)) readPicture(id, kind, r.entry.file);
+  broadcast('pictures:changed', { id });
+  return { index: r.index };
+}));
+ipcMain.handle('pictures:replaceSketch', tryP(async ({ id, index, jpeg, strokes }) => {
+  const r = lib.replaceSketch(id, index, jpeg, strokes);
+  readPicture(id, 'sketch', r.entry.file);
+  return { index };
+}));
+ipcMain.handle('pictures:update', tryP(async ({ id, kind, index, patch }) => {
+  const e = lib.updatePicture(id, kind, index, patch || {});
+  if (patch && 'caption' in patch && e.text && kind === 'photo') { /* the note helps the next read; the text stays as is */ }
+  broadcast('pictures:changed', { id });
+  return {};
+}));
+ipcMain.handle('pictures:remove', tryP(async ({ id, kind, index }) => { await lib.removePicture(id, kind, index); broadcast('pictures:changed', { id }); return {}; }));
+ipcMain.handle('pictures:read', tryP(async ({ id, kind, index }) => {
+  const e = (lib.get(id)[LIST[kind]] || [])[index];
+  if (!e) throw new Error('That picture is gone.');
+  await readPicture(id, kind, e.file);
+  return {};
+}));
+ipcMain.handle('pictures:strokes', tryP(async ({ id, index }) => ({ strokes: lib.sketchStrokes(id, index) })));
+ipcMain.handle('meeting:remove', async (_, id) => { await lib.remove(id); people.unlinkMeeting(id); broadcast('meetings:changed'); broadcast('people:changed'); return true; });
+
+/* A picture as the models want it: no longer than 1568 px (the size Claude
+   reads at; bigger only costs more) and small enough for every service's
+   limit, Cocoon Cloud's included. The saved picture stays full size. */
+function fitForModel(b64) {
+  if (!b64 || b64.length < 380_000) return b64;
+  try {
+    const img = nativeImage.createFromBuffer(Buffer.from(b64, 'base64'));
+    if (img.isEmpty()) return b64;
+    const { width, height } = img.getSize();
+    for (const [max, q] of [[1568, 82], [1568, 70], [1280, 70], [1024, 65]]) {
+      const scale = Math.min(1, max / Math.max(width, height));
+      const out = (scale < 1 ? img.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'good' }) : img).toJPEG(q).toString('base64');
+      if (out.length < 500_000) return out;
+    }
+  } catch { /* send it as it is */ }
+  return b64;
+}
+
+/* ── After the notes: insights, personas, then the other places ── */
+async function afterNotes(id, { force = false } = {}) {
+  try { await insights.run(id, { force }); } catch { /* the notes are what matter */ }
+  broadcast('insights:changed', id);
+  broadcast('people:changed');
+  try { const r = await sync.exportMeeting(id); if (r.length) broadcast('sync:done', r); } catch { /* shown in Settings */ }
+}
+ipcMain.handle('insights:get', (_, id) => insights.read(id));
+ipcMain.handle('insights:run', async (_, id) => { await afterNotes(id, { force: true }); return insights.read(id); });
+ipcMain.handle('stats:dashboard', () => ({ ...insights.dashboard(), glasses: reminders.glasses() }));
+/* ── Recordings brought in from a file (renderer/importer.js does the listening) ── */
+const tryR = (fn) => async (_, o) => { try { return await fn(o || {}); } catch (e) { return { ok: false, message: e.message }; } };
+ipcMain.handle('recording:create', tryR(async (o) => {
+  const s = getSettings();
+  const r = await recordings.create({ ...o, lang: o.lang || s.lang, template: o.template || s.template });
+  if (r.ok) broadcast('meetings:changed');
+  return r;
+}));
+ipcMain.handle('recording:update', tryR(({ id, patch }) => { recordings.update(id, patch); broadcast('meetings:changed'); return { ok: true }; }));
+ipcMain.handle('recording:saveWho', tryR(({ id, data }) => ({ ok: recordings.saveWho(id, data) })));
+ipcMain.handle('recording:readWho', tryR(({ id }) => ({ ok: true, data: recordings.readWho(id) })));
+ipcMain.handle('recording:dropWho', tryR(({ id }) => { recordings.dropWho(id); return { ok: true }; }));
+ipcMain.handle('recording:reveal', tryR(({ id }) => { const f = recordings.copyPath(id); if (f) shell.showItemInFolder(f); else lib.reveal(id); return { ok: true }; }));
+ipcMain.handle('recording:types', () => ({ types: recordings.TYPES, max: recordings.MAX_BYTES }));
+ipcMain.handle('graph:get', (_, o) => mapedits.overlay(insights.graph(o || {}), o || {}));
+ipcMain.handle('graph:edit', (_, o) => { try { return mapedits.apply(o || {}); } catch (e) { return { ok: false, message: e.message }; } });
+
+/* ── People ── */
+ipcMain.handle('people:list', () => people.list());
+ipcMain.handle('people:get', (_, id) => {
+  const p = people.get(id);
+  if (!p) return null;
+  const titles = new Map(lib.list('').map((m) => [m.id, m]));
+  return { ...p, meetingList: p.meetings.map((mid) => titles.get(mid)).filter(Boolean).sort((a, b) => String(b.started).localeCompare(String(a.started))) };
+});
+ipcMain.handle('people:save', (_, p) => { try { const r = people.save(p || {}); broadcast('people:changed'); return { ok: true, person: r }; } catch (e) { return { ok: false, message: e.message }; } });
+ipcMain.handle('people:remove', (_, id) => { people.remove(id); broadcast('people:changed'); return true; });
+/* Same names: say who a label in a meeting was, take a meeting off the
+   wrong person, or fold two entries that are one person together. */
+ipcMain.handle('people:assign', (_, { meetingId, label, personId }) => {
+  try {
+    const m = lib.get(meetingId);
+    const p = people.assign(meetingId, label, personId);
+    const links = { ...(m.links || {}), [label]: p.id };
+    const unsure = { ...(m.unsure || {}) }; delete unsure[label];
+    lib.update(meetingId, { links, unsure });
+    const ins = readJsonSafe(path.join(m.dir, 'insights.json'));
+    const theirs = ins && ins.ai ? ins.ai.people.filter((x) => x.name === label) : [];
+    if (theirs.length && !(getSettings().insights && getSettings().insights.personas === false)) people.applyInsights(meetingId, theirs, links);
+    broadcast('people:changed'); broadcast('insights:changed', meetingId);
+    return { ok: true, person: people.get(p.id) };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('people:unassign', (_, { meetingId, personId }) => {
+  try {
+    const m = lib.get(meetingId);
+    people.unassign(meetingId, personId);
+    const links = { ...(m.links || {}) }, unsure = { ...(m.unsure || {}) };
+    for (const [label, pid] of Object.entries(links)) {
+      if (pid !== personId) continue;
+      delete links[label];
+      unsure[label] = people.candidates(people.splitLabel(label).base).map((p) => p.id).filter((id) => id !== personId);
+    }
+    lib.update(meetingId, { links, unsure });
+    broadcast('people:changed'); broadcast('insights:changed', meetingId);
+    return { ok: true };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('people:merge', (_, { keepId, dropId }) => {
+  try {
+    const keep = people.merge(keepId, dropId);
+    for (const item of lib.list('')) {
+      let m; try { m = lib.get(item.id); } catch { continue; }
+      const links = m.links || {};
+      if (!Object.values(links).includes(dropId)) continue;
+      lib.update(item.id, { links: Object.fromEntries(Object.entries(links).map(([k, v]) => [k, v === dropId ? keepId : v])) });
+    }
+    broadcast('people:changed');
+    return { ok: true, person: people.get(keep.id) };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+/* Meeting people lists pick from here. */
+ipcMain.handle('people:names', () => people.list().map((p) => ({ name: p.name, display: p.display, role: [p.role, p.company].filter(Boolean).join(', ') })));
+
+/* ── Saving to other places ── */
+ipcMain.handle('sync:list', () => ({ dests: sync.list(), kinds: sync.KINDS, max: sync.MAX, log: getSettings().syncLog || {} }));
+ipcMain.handle('sync:suggest', (_, kind) => ({ path: sync.suggest(kind), vaults: kind === 'obsidian' ? sync.vaults() : [] }));
+ipcMain.handle('sync:choose', async (_, kind) => {
+  const r = await dialog.showOpenDialog(win.home && !win.home.isDestroyed() ? win.home : undefined, {
+    title: kind === 'obsidian' ? 'Choose your Obsidian vault' : 'Choose a folder', properties: ['openDirectory', 'createDirectory'], defaultPath: sync.suggest(kind) || os.homedir(),
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('sync:save', async (_, d) => {
+  try {
+    const isNew = !sync.list().some((x) => x.id === d.id);
+    const saved = sync.save(d || {});
+    broadcast('settings:changed', fullSettings());
+    if (isNew && saved.kind !== 'webhook') sync.exportAll(saved.id).then((r) => broadcast('sync:done', r)).catch(() => {});
+    return { ok: true, dest: saved };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('sync:remove', (_, id) => { sync.remove(id); broadcast('settings:changed', fullSettings()); return true; });
+ipcMain.handle('sync:runAll', async (_, only) => sync.exportAll(only));
+
+/* ── Wellbeing ── */
+ipcMain.handle('wellbeing:glass', (_, n) => reminders.addGlass(Number(n) || 1));
+
+/* ── AI agents (MCP) ──
+   The server file is copied out of the app into its data folder, so the
+   command agents run stays the same across updates. */
+const mcpScript = () => path.join(app.getPath('userData'), 'mcp', 'cocoon-notes-mcp.cjs');
+function installMcp() {
+  const src = path.join(SRC, 'mcp', 'server.cjs');
+  fs.mkdirSync(path.dirname(mcpScript()), { recursive: true });
+  fs.writeFileSync(mcpScript(), fs.readFileSync(src));
+}
+ipcMain.handle('mcp:info', () => {
+  const s = getSettings();
+  if (s.mcp && s.mcp.enabled) { try { installMcp(); } catch { /* shown below */ } }
+  const exe = process.execPath, script = mcpScript();
+  const json = { mcpServers: { 'cocoon-notes': { command: exe, args: [script], env: { ELECTRON_RUN_AS_NODE: '1' } } } };
+  return {
+    enabled: !!(s.mcp && s.mcp.enabled), contacts: !!(s.mcp && s.mcp.contacts), installed: fs.existsSync(script), exe, script,
+    claudeCode: 'claude mcp add cocoon-notes --scope user -e ELECTRON_RUN_AS_NODE=1 -- "' + exe + '" "' + script + '"',
+    json: JSON.stringify(json, null, 2),
+    node: 'node "' + script + '"',
+  };
+});
+ipcMain.handle('mcp:copy', (_, text) => { clipboard.writeText(String(text || '')); return true; });
 ipcMain.handle('meeting:reveal', (_, id) => lib.reveal(id));
 ipcMain.handle('meetings:openFolder', () => lib.openRoot());
 ipcMain.handle('meetings:chooseFolder', async () => {
@@ -697,13 +961,13 @@ ipcMain.handle('look:logo', async () => {
   fs.mkdirSync(brandDir(), { recursive: true });
   fs.copyFileSync(src, path.join(brandDir(), 'logo' + ext));
   const s = setSettings({ look: { logo: 'logo' + ext, logoV: Date.now() } });
-  broadcast('settings:changed', s);
+  broadcast('settings:changed', fullSettings());
   return { ok: true };
 });
 ipcMain.handle('look:logoClear', () => {
   fs.rmSync(brandDir(), { recursive: true, force: true });
   const s = setSettings({ look: { logo: '', logoV: Date.now() }, dock: getSettings().dock.logo === 'mine' ? { logo: 'cocoon' } : {} });
-  broadcast('settings:changed', s);
+  broadcast('settings:changed', fullSettings());
   return { ok: true };
 });
 ipcMain.handle('panel:close', () => { if (win.panel) { win.panel.destroy(); win.panel = null; } return true; });
@@ -818,6 +1082,7 @@ app.on('will-quit', () => stopHotkeys());
 app.on('window-all-closed', () => { /* stay in the tray */ });
 
 app.whenReady().then(async () => {
+  try { recordings.markStopped(); } catch { /* no meetings folder yet */ }
   registerProtocol();
   if (isMac) app.dock && app.dock.setIcon && fs.existsSync(path.join(SRC, '..', 'build', 'icon.png')) && app.dock.setIcon(path.join(SRC, '..', 'build', 'icon.png'));
 
@@ -867,7 +1132,9 @@ app.whenReady().then(async () => {
 
   createPill();
   applyHotkeys();
+  reminders.start({ isLive: () => !!meeting, onClick: (k) => { if (k === 'water') { reminders.addGlass(); broadcast('stats:changed'); } } });
   const s = getSettings();
+  if (s.mcp && s.mcp.enabled) { try { installMcp(); } catch { /* Settings shows it */ } }
   if (!process.argv.includes('--hidden')) createHome();
   if (s.firstRun) setSettings({ firstRun: false, dictation: { holdKey: s.dictation.holdKey || defaultHoldKey } });
 });

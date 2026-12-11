@@ -10,15 +10,20 @@ import path from 'node:path';
 const DEFAULTS = {
   firstRun: true,
   // engines
-  hear: 'cocoon',              // cocoon | gemini | elevenlabs | openai | local
+  hear: 'cocoon',              // cocoon | gemini | elevenlabs | openai | custom | local
   geminiHear: 'auto',          // auto | gemini-transcribe-1 | gemini-4-hydrogen | gemini-3.5-flash-lite
-  write: 'cocoon',             // cocoon | claude | gemini | openai | local
+  write: 'cocoon',             // cocoon | claude | gemini | openai | openrouter | custom | local
   claudeModel: 'claude-opus-5-5',
   geminiWrite: 'gemini-4-neon',
   openaiModel: 'gpt-6.2-sol',
   openaiHear: 'gpt-transcribe',
   localBase: 'http://localhost:11434/v1',
   localModel: 'qwen3.5:9b',
+  /* OpenRouter (one key, many models) and any OpenAI-compatible service. */
+  openrouterModel: '',
+  customBase: '',              // https://… ending in /v1 (http only for this computer)
+  customModel: '',
+  customHearModel: '',
   whisperModel: 'onnx-community/whisper-large-v3-turbo',
   // language
   lang: 'mix',                 // mix | si | ta | en
@@ -51,7 +56,8 @@ const DEFAULTS = {
   // dictation
   dictation: {
     enabled: true,
-    holdKey: 'RightAlt',       // hold-to-talk key (needs the key hook): RightAlt | RightCtrl | RightCmd | Fn-less fallback
+    holdKey: 'RightAlt',       // hold-to-talk key (needs the key hook): a preset name or code:<keycode>
+    holdLabel: '',             // what to call a code:<keycode> key
     toggleShortcut: 'CommandOrControl+Shift+Space',
     editShortcut: 'CommandOrControl+Shift+E',
     lang: 'auto',              // auto (= meeting language) | mix | si | ta | en
@@ -67,9 +73,24 @@ const DEFAULTS = {
   },
   launchAtLogin: false,
   cocoonEmail: '',
+  /* After the notes: topics and talking points (AI), and personas of the
+     people met. Talk time and turns are always counted, on the computer. */
+  insights: { ai: true, personas: true, companies: true },
+  /* The user's own company: people there are their colleagues (People page). */
+  myCompany: '',
+  /* The sketch pad: what each colour means (the AI reads the sketch with it). */
+  sketch: { bg: 'grid', legend: { black: 'notes', red: 'important or urgent', blue: 'ideas', green: 'decisions or done', orange: 'questions', purple: 'people and owners', 'yellow highlighter': 'key point' } },
+  /* Up to five places meetings are also saved to (see sync.js). */
+  destinations: [],
+  syncLog: {},
+  /* Gentle reminders, only while someone is at the computer. */
+  wellbeing: { water: false, waterEvery: 45, stretch: false, stretchAfter: 90, quietInMeetings: false },
+  wellbeingLog: { day: '', glasses: 0 },
+  /* Read-only access for AI agents (Claude Code, Claude Desktop, Cursor…). */
+  mcp: { enabled: false, contacts: false },
 };
 
-const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode'];
+const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode', 'openrouter', 'custom'];
 
 let cache = null;
 const file = () => path.join(app.getPath('userData'), 'settings.json');

@@ -45,10 +45,7 @@ export class Room {
 
   /* ── people ── */
   setPeople(list) {
-    const seen = new Set();
-    this.people = (list || []).map((p) => (typeof p === 'string' ? { name: p } : p))
-      .map((p) => ({ name: String(p.name || '').trim(), role: String(p.role || '').trim() }))
-      .filter((p) => p.name && !seen.has(p.name.toLowerCase()) && seen.add(p.name.toLowerCase()));
+    this.people = uniquePeople(list);
   }
   addPerson(name) {
     if (name && !this.people.some((p) => p.name.toLowerCase() === name.toLowerCase()) && name !== 'Me') this.people.push({ name, role: '' });
@@ -381,6 +378,39 @@ const clock = (s) => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(
 /* "Alex Perera, Finance lead" / "Alex (Finance)" / "Alex - Finance" /
    "Alex Perera <alex@x.com>" / a calendar invite's ATTENDEE;CN=… lines →
    [{ name, role }]. */
+/* Two people with one name both stay: each gets a label of its own, "Priya
+   (Finance)" from the role or "Priya 2", so the transcript can tell them
+   apart. `base` keeps the name as typed. Labels already given are kept, so
+   names never shift. */
+export function uniquePeople(list) {
+  const rows = [];
+  for (const x of list || []) {
+    const p = typeof x === 'string' ? { name: x } : x || {};
+    const base = String(p.base || p.name || '').trim();
+    const role = String(p.role || '').trim();
+    if (!base) continue;
+    rows.push({ base, role, label: p.base && p.name !== p.base ? String(p.name).trim() : '' });
+  }
+  const groups = new Map();
+  for (const r of rows) { const k = r.base.toLowerCase(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const used = new Set();
+  for (const g of groups.values()) {
+    if (g.length === 1) { g[0].name = g[0].base; used.add(g[0].name.toLowerCase()); continue; }
+    for (const r of g) if (r.label && !used.has(r.label.toLowerCase())) { r.name = r.label; used.add(r.label.toLowerCase()); }
+    let n = 1;
+    for (const r of g) {
+      if (r.name) continue;
+      const short = r.role.split(/[,;]/)[0].trim().slice(0, 28);
+      let name = short ? r.base + ' (' + short + ')' : '';
+      if (!name || used.has(name.toLowerCase())) {
+        do { name = n === 1 ? r.base : r.base + ' ' + n; n++; } while (used.has(name.toLowerCase()));
+      }
+      r.name = name; used.add(name.toLowerCase());
+    }
+  }
+  return rows.map((r) => (r.name === r.base ? { name: r.name, role: r.role } : { name: r.name, base: r.base, role: r.role }));
+}
+
 export function parsePeople(text) {
   const out = [];
   const src = String(text || '');

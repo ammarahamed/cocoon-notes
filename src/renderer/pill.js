@@ -55,7 +55,7 @@ async function stop() {
   state = 'idle';
   if (r.ok) { show('Done', '', 'busy'); $('spin').classList.add('hidden'); setTimeout(hide, 350); }
   else {
-    const msg = { nothing_heard: 'Didn’t catch that', too_short: 'Too short', no_key: 'Add a key in Settings', offline: 'No internet', bad_code: 'Check your Cocoon code' }[r.error] || 'Couldn’t write that';
+    const msg = { nothing_heard: 'Didn’t catch that', too_short: 'Too short', no_key: 'Add a key in Settings', offline: 'No internet', bad_code: 'Check your Cocoon code', not_approved: 'Cocoon Cloud needs approval' }[r.error] || 'Couldn’t write that';
     show(msg, '', 'err');
     setTimeout(hide, 2000);
   }

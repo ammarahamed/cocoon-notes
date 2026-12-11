@@ -9,7 +9,13 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 env.backends.onnx.wasm.wasmPaths = new URL('../vendor/', location.href).href;
 
-const LANG = { si: 'sinhala', ta: 'tamil', en: 'english' };
+/* Whisper's own names for the languages Cocoon Notes offers. */
+const LANG = {
+  si: 'sinhala', ta: 'tamil', en: 'english', hi: 'hindi', ur: 'urdu', bn: 'bengali', ml: 'malayalam', te: 'telugu', kn: 'kannada', mr: 'marathi',
+  gu: 'gujarati', pa: 'punjabi', ne: 'nepali', ar: 'arabic', fa: 'persian', tr: 'turkish', zh: 'chinese', ja: 'japanese', ko: 'korean',
+  es: 'spanish', fr: 'french', de: 'german', pt: 'portuguese', it: 'italian', nl: 'dutch', ru: 'russian', uk: 'ukrainian', pl: 'polish',
+  sv: 'swedish', id: 'indonesian', ms: 'malay', th: 'thai', vi: 'vietnamese', tl: 'tagalog', sw: 'swahili',
+};
 const loaded = new Map();
 let gpu = null;
 
@@ -150,7 +156,16 @@ async function remove({ model }) {
   return true;
 }
 
-api.engine.onCall(async (msg) => {
+/* One call at a time per model: an inference session must not run twice at
+   once (a live meeting's two tracks, or an import hearing two clips). The
+   speech model and the voice models have separate lines, so they overlap. */
+const lines = new Map();
+api.engine.onCall((msg) => {
+  const k = msg.type === 'voice' || msg.type === 'voiceLoad' ? 'voice' : 'speech';
+  const next = (lines.get(k) || Promise.resolve()).then(() => run(msg));
+  lines.set(k, next);
+});
+async function run(msg) {
   try {
     let result;
     if (msg.type === 'load') { await load(msg.model); result = { gpu: await hasGpu() }; }
@@ -163,5 +178,5 @@ api.engine.onCall(async (msg) => {
   } catch (e) {
     api.engine.reply({ id: msg.id, ok: false, error: String(e && e.message || e) });
   }
-});
+}
 api.engine.ready();

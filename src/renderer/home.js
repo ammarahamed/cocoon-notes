@@ -1,5 +1,10 @@
 /* The main window: meetings, dictation, templates, models, settings. */
 import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel } from '../shared/local-models.js';
+import { LANG_NAMES, fillLangSelect } from './langs.js';
+import * as More from './home-more.js';
+import * as Imports from './home-import.js';
+import * as Sketch from './home-sketch.js';
+import * as Pictures from './home-pictures.js';
 import { followLook, brandEl, cocoonMark, logoUrl, ACCENTS, THEMES, FONTS, SIZES, DEFAULT_LOOK, DEFAULT_DOCK, validColour } from './look.js';
 const api = window.cocoon;
 const content = document.getElementById('content');
@@ -30,7 +35,8 @@ function toast(msg, err) {
 async function save(patch) { S = await api.settings.set(patch); renderChip(); return S; }
 const fmtDate = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
 const fmtDur = (s) => !s ? '' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min';
-const LANGS = { mix: 'Mixed (Sinhala, Tamil, English)', en: 'English', si: 'Sinhala', ta: 'Tamil' };
+const LANGS = LANG_NAMES;
+const langSelect = (value, onchange, o = {}) => { const s = fillLangSelect(h('select'), { value, ...o }); s.addEventListener('change', () => onchange(s.value)); return s; };
 const select = (value, options, onchange, attrs = {}) => {
   const s = h('select', { ...attrs, onchange: (e) => onchange(e.target.value) });
   for (const [v, label] of Object.entries(options)) s.append(h('option', { value: v }, label));
@@ -42,17 +48,20 @@ const setrow = (title, sub, control) => h('div.setrow', h('div.lbl', h('b', titl
 
 /* ── engines: names for people ── */
 const HEAR = {
-  cocoon: { name: 'Cocoon Cloud', blurb: 'Free with a Cocoon email code. Gemini on our servers: the best for Sinhala, Tamil and the mix.', key: 'cocoonCode' },
+  cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code. Gemini on our servers: the best for Sinhala, Tamil and the mix.', key: 'cocoonCode' },
   gemini: { name: 'Gemini (your key)', blurb: 'Gemini Transcribe 1 for English, Gemini 4 for Sinhala, Tamil and the mix. Billed to your Google account.', key: 'gemini' },
   elevenlabs: { name: 'ElevenLabs Scribe v3 (your key)', blurb: 'Strong on accents and noisy rooms; supports Sinhala and Tamil.', key: 'elevenlabs' },
   openai: { name: 'OpenAI (your key)', blurb: 'gpt-transcribe. Good English; weaker on Sinhala and Tamil.', key: 'openai' },
+  custom: { name: 'Any OpenAI-compatible service', blurb: 'Groq, Together, your company’s own server… anything with an OpenAI-style speech endpoint. Your key, billed by them.', key: 'custom' },
   local: { name: 'On this computer (Whisper)', blurb: 'Private and offline after one download. Good English; rough on Sinhala and Tamil.', key: null },
 };
 const WRITE = {
-  cocoon: { name: 'Cocoon Cloud', blurb: 'Free with a Cocoon email code.', key: 'cocoonCode' },
+  cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code.', key: 'cocoonCode' },
   claude: { name: 'Claude (your key)', blurb: 'Opus 5.5, Sonnet 5.5 or Haiku 5.5. The most careful notes and the best at following your template.', key: 'anthropic' },
   gemini: { name: 'Gemini (your key)', blurb: 'Gemini 4 Neon by default. Strong on Sinhala and Tamil notes.', key: 'gemini' },
   openai: { name: 'OpenAI (your key)', blurb: 'GPT-6.2 Sol by default.', key: 'openai' },
+  openrouter: { name: 'OpenRouter (your key)', blurb: 'One key for hundreds of models: Claude, Gemini, GPT, Llama, Mistral and more. You pay OpenRouter.', key: 'openrouter' },
+  custom: { name: 'Any OpenAI-compatible service', blurb: 'Together, Groq, Mistral, Azure, your company’s own server… a web address, a model and a key.', key: 'custom' },
   local: { name: 'On this computer (Ollama or LM Studio)', blurb: 'Private and offline. Needs a recent Mac or a PC with a good graphics card.', key: null },
 };
 const CLAUDE = { 'claude-opus-5-5': 'Claude Opus 5.5 (best)', 'claude-sonnet-5-5': 'Claude Sonnet 5.5 (fast)', 'claude-haiku-5-5': 'Claude Haiku 5.5 (fastest, cheapest)' };
@@ -64,11 +73,13 @@ function engineReady(kind, id) {
   if (!e) return false;
   if (id === 'cocoon') return !!(S.cocoonEmail && K.cocoonCode);
   if (id === 'local') return kind === 'hear' ? (S.whisperDownloaded || []).includes(S.whisperModel) : true;
+  if (id === 'custom') return !!(S.customBase && (kind === 'hear' ? S.customHearModel : S.customModel));
+  if (id === 'openrouter') return !!(K.openrouter && S.openrouterModel);
   return !!K[e.key];
 }
 function renderChip() {
   const hear = HEAR[S.hear] ? HEAR[S.hear].name : S.hear;
-  const write = S.write === 'claude' ? CLAUDE[S.claudeModel].split(' (')[0] : WRITE[S.write] ? WRITE[S.write].name.replace(' (your key)', '') : S.write;
+  const write = S.write === 'claude' ? CLAUDE[S.claudeModel].split(' (')[0] : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? WRITE[S.write].name.replace(' (your key)', '') : S.write;
   const chip = document.getElementById('engineChip');
   chip.innerHTML = '';
   chip.append('Hearing: ', h('b', hear.replace(' (your key)', '')), h('br'), 'Writing: ', h('b', write));
@@ -77,10 +88,11 @@ function renderChip() {
 /* ── navigation ── */
 function go(v, arg) {
   view = v;
-  for (const b of document.querySelectorAll('#nav button')) b.classList.toggle('on', b.dataset.view === (v === 'meeting' ? 'meetings' : v));
+  const tab = { meeting: 'meetings', person: 'people', import: 'meetings', sketch: 'meetings' }[v] || v;
+  for (const b of document.querySelectorAll('#nav button')) b.classList.toggle('on', b.dataset.view === tab);
   content.scrollTop = 0;
   content.innerHTML = '';
-  ({ meetings, meeting: detail, dictation, templates: templatesView, models, settings: settingsView })[v](arg);
+  ({ meetings, meeting: detail, import: Imports.whoView, sketch: Sketch.sketchView, people: More.peopleView, person: More.personView, map: More.mapView, dictation, templates: templatesView, models, settings: settingsView })[v](arg);
 }
 document.getElementById('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go(b.dataset.view); });
 document.getElementById('startBtn').addEventListener('click', async () => {
@@ -101,9 +113,12 @@ function showBrand() { const t = document.querySelector('.side-top'); t.innerHTM
 async function meetings() {
   const page = h('div.page');
   const ready = engineReady('hear', S.hear) && engineReady('write', S.write);
-  page.append(h('div.page-head', h('div.grow', h('h1', 'Meetings'), h('p', 'Every meeting is a folder of plain files on this computer.')),
-    h('input.search', { type: 'search', placeholder: 'Search notes and transcripts', oninput: debounce((e) => fill(e.target.value), 250) })));
+  const imp = Imports.meetingsBar(page);
+  page.append(h('div.page-head', h('div.grow', h('h1', 'Meetings'), h('p', 'Every meeting is a folder of plain files on this computer. Drop a recording here to import it.')),
+    h('div.row', { style: 'gap:8px;align-items:center' }, imp.button, h('input.search', { type: 'search', placeholder: 'Search notes and transcripts', oninput: debounce((e) => fill(e.target.value), 250) }))));
+  page.append(imp.cards);
   if (!ready) page.append(welcome());
+  page.append(More.statsStrip());
   const list = h('div.list');
   page.append(list);
   content.append(page);
@@ -116,26 +131,53 @@ async function meetings() {
     }
     for (const m of items) {
       list.append(h('div.mtg', { onclick: () => go('meeting', m.id) },
-        h('div.t', m.title || 'Meeting'), h('div.d', fmtDate(m.started), m.duration ? ' · ' + fmtDur(m.duration) : ''),
-        h('div.p', m.hasNotes ? m.preview || 'Notes ready' : 'No notes written yet')));
+        h('div.t', m.title || 'Meeting'), h('div.d', fmtDate(m.started), m.duration ? ' · ' + fmtDur(m.duration) : '', m.imported ? ' · imported' : ''),
+        m.imported && m.imported.status === 'who' ? h('div.p', h('span.tag.violet', 'Needs names'), ' Say who each voice is to get the notes')
+          : m.imported && ['stopped', 'failed'].includes(m.imported.status) ? h('div.p', h('span.tag', 'Import stopped'), ' Open it to start again')
+          : h('div.p', m.hasNotes ? m.preview || 'Notes ready' : 'No notes written yet')));
     }
   }
   fill('');
 }
+/* The talk key: preset names, or a key the person pressed (code:<n>). */
+function holdNames() {
+  const mac = S.platform === 'darwin';
+  return { RightAlt: mac ? 'Right Option ⌥' : 'Right Alt', RightCtrl: 'Right Ctrl', RightCmd: mac ? 'Right Command ⌘' : 'Right Windows key', RightShift: 'Right Shift',
+    LeftAlt: mac ? 'Left Option ⌥' : 'Left Alt', LeftCtrl: 'Left Ctrl', CapsLock: 'Caps Lock', F13: 'F13' };
+}
+function keyLabel(d = S.dictation) { return holdNames()[d.holdKey] || d.holdLabel || String(d.holdKey).replace(/^code:/, 'Key '); }
+/* "Press a key": the next key pressed anywhere becomes the talk key. */
+function pressKeyBtn(done, text = 'Press a key') {
+  const b = h('button.btn.sm', { onclick: async () => {
+    b.disabled = true; b.textContent = 'Press it now… (Esc cancels)';
+    const r = await api.dict.recordKey();
+    b.disabled = false; b.textContent = text;
+    if (r && r.error) { toast(r.error, true); return; }
+    if (!r || r.cancelled) return;
+    const label = holdNames()[r.key] || String(r.name).replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^Alt Right$/, 'Right Alt');
+    await save({ dictation: { holdKey: r.key, holdLabel: label } });
+    toast('Talk key: ' + keyLabel());
+    done && done();
+  } }, text);
+  return b;
+}
+
 function welcome() {
   return h('div.welcome',
     h('h2', 'Welcome to Cocoon Notes'),
-    h('p', 'AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. In Sinhala, Tamil, English, Singlish and Tanglish.'),
+    h('p', 'AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. In 35 languages, including Sinhala, Tamil, Singlish and Tanglish, even mixed mid-sentence.'),
     h('div.steps',
-      h('div.step', h('b', '1 · CHOOSE YOUR MODELS'), 'Free with a Cocoon email code, your own Claude, Gemini or OpenAI key, or fully on this computer.', h('button.btn.green.sm', { onclick: () => go('models') }, 'Set up models')),
+      h('div.step', h('b', '1 · CHOOSE YOUR MODELS'), 'Fully on this computer, your own Claude, Gemini, OpenAI or OpenRouter key, or Cocoon Cloud by request.', h('button.btn.green.sm', { onclick: () => go('models') }, 'Set up models')),
       h('div.step', h('b', '2 · ALLOW ACCESS'), 'The microphone, and on a Mac the screen and system audio permission, so it can hear the call.', h('button.btn.sm', { onclick: () => go('settings', { focus: 'perms' }) }, 'Check permissions')),
-      h('div.step', h('b', '3 · TRY DICTATION'), h('span', 'Hold ', h('kbd', S.platform === 'darwin' ? 'Right ⌥' : 'Right Ctrl'), ' and talk in any app. Let go and the words appear.'), h('button.btn.sm', { onclick: () => go('dictation') }, 'Dictation'))));
+      h('div.step', h('b', '3 · TRY DICTATION'), h('span', 'Hold ', h('kbd.talk-key', keyLabel()), ' and talk in any app. Let go and the words appear.'),
+        h('div.row', { style: 'gap:8px' }, h('button.btn.sm', { onclick: () => go('dictation') }, 'Dictation'), pressKeyBtn(() => document.querySelectorAll('.talk-key').forEach((k) => { k.textContent = keyLabel(); }), 'Change key')))));
 }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 /* ── one meeting ── */
-async function detail(id) {
-  const m = await api.meeting.get(id);
+async function detail(arg) {
+  const id = arg && typeof arg === 'object' ? arg.id : arg;
+  let m = await api.meeting.get(id);
   let notes = m.notes || '';
   const page = h('div.page');
   const title = h('input.detail-title.grow', { value: m.title || '', placeholder: 'Untitled meeting', onchange: (e) => api.meeting.update({ id, patch: { title: e.target.value.trim() } }) });
@@ -146,21 +188,35 @@ async function detail(id) {
     title,
     h('div.row', { style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, h('span.hint', fmtDate(m.started) + (m.duration ? ' · ' + fmtDur(m.duration) : '')),
       m.lang ? h('span.tag', LANGS[m.lang] || m.lang) : null, m.engine ? h('span.tag.green', 'Notes: ' + m.engine) : null,
-      m.shots.length ? h('span.tag.violet', m.shots.length + ' screenshot' + (m.shots.length > 1 ? 's' : '')) : null));
+      m.shots.length ? h('span.tag.violet', m.shots.length + ' screenshot' + (m.shots.length > 1 ? 's' : '')) : null,
+      (m.sketches || []).length ? h('span.tag.violet', m.sketches.length + ' sketch' + (m.sketches.length > 1 ? 'es' : '')) : null,
+      (m.photos || []).length ? h('span.tag.violet', m.photos.length + ' photo' + (m.photos.length > 1 ? 's' : '')) : null),
+    Imports.sourceLine(m));
   const tabs = h('div.subtabs');
   const body = h('div');
+  let current = 'notes';
   const show = (name) => {
+    current = name;
     for (const b of tabs.children) b.classList.toggle('on', b.dataset.t === name);
     body.innerHTML = '';
     if (name === 'notes') body.append(notesPane());
     if (name === 'transcript') body.append(transcriptPane());
     if (name === 'mine') body.append(h('div.notes', m.myNotes ? h('div', { html: window.NotesKit.toHtml(m.myNotes) }) : h('p.hint', 'You didn’t type notes in this meeting.')));
-    if (name === 'shots') body.append(shotsPane());
+    if (name === 'pictures') body.append(Pictures.picturesPane(m));
+    if (name === 'insights') body.append(More.insightsPane(id, () => !!notes));
   };
-  for (const [t, label] of [['notes', 'Notes'], ['transcript', 'Transcript'], ['mine', 'My notes'], ['shots', 'Screenshots']]) tabs.append(h('button', { 'data-t': t, onclick: () => show(t) }, label));
+  for (const [t, label] of [['notes', 'Notes'], ['insights', 'Insights'], ['transcript', 'Transcript'], ['mine', 'My notes'], ['pictures', 'Pictures']]) tabs.append(h('button', { 'data-t': t, onclick: () => show(t) }, label));
   page.append(tabs, body);
   content.append(page);
-  show('notes');
+  show(arg && arg.tab === 'pictures' ? 'pictures' : 'notes');
+  /* Pictures being read, added or removed: redraw that tab. */
+  const offPics = api.pictures.onChange(async (e) => {
+    if (!page.isConnected) { offPics(); return; }
+    if (!e || e.id !== id) return;
+    m = await api.meeting.get(id);
+    if (current === 'pictures') { const y = content.scrollTop; show('pictures'); content.scrollTop = y; }
+  });
+  Pictures.pasteHandler(id, () => page.isConnected);
 
   function notesPane() {
     const box = h('div');
@@ -218,15 +274,6 @@ async function detail(id) {
     }
     return h('div', h('div.toolbar', h('button.btn.sm', { onclick: () => api.file.save({ name: fname('txt').replace('.txt', ' transcript.txt'), data: m.transcript, filters: [{ name: 'Text', extensions: ['txt'] }] }) }, 'Save transcript')), pre);
   }
-  function shotsPane() {
-    if (!m.shots.length) return h('p.hint', 'No screenshots in this meeting.');
-    const g = h('div.shots-grid');
-    m.shots.forEach((s, i) => {
-      const cb = h('input', { type: 'checkbox', checked: s.use !== false, onchange: (e) => api.meeting.shotUse({ id, index: i, use: e.target.checked }) });
-      g.append(h('figure', h('img', { src: s.url, loading: 'lazy' }), h('figcaption', String(Math.floor(s.t / 60)).padStart(2, '0') + ':' + String(s.t % 60).padStart(2, '0'), h('label.row', { style: 'gap:4px' }, cb, 'Use in notes'))));
-    });
-    return g;
-  }
   function askBox() {
     const out = h('div');
     const input = h('input.grow', { placeholder: 'Ask about this meeting: “What did Nimal agree to?”' });
@@ -257,7 +304,8 @@ async function dictation() {
   const d = S.dictation;
   const mac = S.platform === 'darwin';
   const perms = await api.perms.get();
-  const holdName = { RightAlt: mac ? 'Right Option ⌥' : 'Right Alt', RightCtrl: 'Right Ctrl', RightCmd: 'Right Command ⌘', RightShift: 'Right Shift', F13: 'F13' };
+  const holdName = holdNames();
+  if (!holdName[d.holdKey]) holdName[d.holdKey] = keyLabel(d);
   const short = (acc) => acc.replace('CommandOrControl', mac ? '⌘' : 'Ctrl').replace('Shift', mac ? '⇧' : 'Shift').replace(/\+/g, ' ');
   const page = h('div.page');
   const setD = (patch) => save({ dictation: patch });
@@ -265,14 +313,15 @@ async function dictation() {
   if (mac && !perms.accessibility) page.append(h('div.warn', 'To type for you and to hear the dictation key, Cocoon Notes needs Accessibility access. ', h('button.btn.sm', { onclick: () => api.perms.ask('accessibility') }, 'Allow in System Settings')));
   if (!S.hookAvailable) page.append(h('div.warn', 'Hold-to-talk isn’t available on this computer. Use the shortcut below to start and stop.'));
   page.append(h('div.keys-explain',
-    h('div.card', h('b', 'Hold to talk'), h('span.hint', h('span', 'Hold ', h('kbd', holdName[d.holdKey] || d.holdKey), ', speak, let go. The text appears where you were typing.'))),
+    h('div.card', h('b', 'Hold to talk'), h('span.hint', h('span', 'Hold ', h('kbd', keyLabel(d)), ', speak, let go. The text appears where you were typing.'))),
     h('div.card', h('b', 'Hands-free'), h('span.hint', 'Double-tap the key, or press ', h('kbd', short(d.toggleShortcut)), '. Tap again to finish. ', h('kbd', 'Esc'), ' cancels.')),
     h('div.card', h('b', 'Edit with your voice'), h('span.hint', 'Select text, press ', h('kbd', short(d.editShortcut)), ' and say what to do: “make it more polite”, “translate to Sinhala”, “turn into bullets”.'))));
   const card = h('div.card', { style: 'margin-top:16px' },
-    setrow('Talk key', 'The key you hold down to dictate.', select(d.holdKey, holdName, (v) => setD({ holdKey: v }))),
+    setrow('Talk key', 'The key you hold down to dictate. Pick one from the list, or press “Press a key” and then the key you want. Keys you type with can’t be used.',
+      h('div.row', { style: 'gap:8px' }, select(d.holdKey, holdName, (v) => setD({ holdKey: v, holdLabel: '' })), pressKeyBtn(() => go('dictation')))),
     setrow('Start/stop shortcut', 'Works everywhere, even without the talk key.', h('input', { type: 'text', value: d.toggleShortcut, onchange: (e) => setD({ toggleShortcut: e.target.value.trim() }) })),
     setrow('Edit shortcut', 'Speak an instruction to change the selected text.', h('input', { type: 'text', value: d.editShortcut, onchange: (e) => setD({ editShortcut: e.target.value.trim() }) })),
-    setrow('Language you speak', 'Mixed handles Sinhala, Tamil and English in one sentence.', select(d.lang, { auto: 'Same as meetings', ...LANGS }, (v) => setD({ lang: v }))),
+    setrow('Language you speak', 'Mixed handles Sinhala, Tamil and English in one sentence. 35 languages, each fine mixed with English.', langSelect(d.lang, (v) => setD({ lang: v }), { first: { auto: 'Same as meetings' } })),
     setrow('Write it as', 'For Singlish and Tanglish, choose how it’s typed.', select(d.script, { native: 'Each word in its own script', roman: 'English letters (Singlish / Tanglish)', english: 'Translate everything to English' }, (v) => setD({ script: v }))),
     setrow('Style', 'Automatic picks by app: Slack and WhatsApp get a message, Mail gets an email.', select(d.style, { auto: 'Automatic, by app', clean: 'Clean text', message: 'Chat message', email: 'Email', notes: 'Bullet notes' }, (v) => setD({ style: v }))),
     setrow('Keep a history', 'The last 200 dictations, on this computer only.', toggle(d.history, (v) => setD({ history: v }))));
@@ -367,6 +416,7 @@ async function models(arg) {
     if (id === 'gemini') return select(S.geminiHear, GEM_HEAR, (v) => save({ geminiHear: v }));
     if (id === 'openai') return select(S.openaiHear, { 'gpt-transcribe': 'gpt-transcribe' }, (v) => save({ openaiHear: v }));
     if (id === 'local') return localHearSub();
+    if (id === 'custom') return customSub('hear');
     if (id === 'cocoon' && S.hear === 'cocoon') return select(S.geminiHear === 'gemini-transcribe-1' ? 'gemini-transcribe-1' : 'auto', { auto: 'Automatic (best model per language)', 'gemini-transcribe-1': 'Prefer Gemini Transcribe 1' }, (v) => save({ geminiHear: v }));
     return null;
   }));
@@ -378,6 +428,8 @@ async function models(arg) {
     if (id === 'gemini') return select(S.geminiWrite, GEM_WRITE, (v) => save({ geminiWrite: v }));
     if (id === 'openai') return select(S.openaiModel, OPENAI, (v) => save({ openaiModel: v }));
     if (id === 'local') return localWriteSub();
+    if (id === 'openrouter') return openrouterSub();
+    if (id === 'custom') return customSub('write');
     return null;
   }));
   content.append(page);
@@ -389,9 +441,9 @@ async function models(arg) {
     for (const [id, e] of Object.entries(defs)) {
       const on = S[kind] === id;
       const ready = engineReady(kind, id);
-      const needs = !ready && e.key ? h('span.tag.amber', e.key === 'cocoonCode' ? 'Needs your Cocoon code' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
+      const needs = !ready && e.key ? h('span.tag.amber', e.key === 'cocoonCode' ? 'By request' : id === 'custom' ? 'Needs setting up' : id === 'openrouter' && K.openrouter ? 'Pick a model' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
       const c = h('div.choice' + (on ? '.on' : ''), { onclick: async (ev) => { if (ev.target.closest('.sub')) return; await save({ [kind]: id }); refreshModels(); } },
-        h('b', e.name), h('span.hint', e.blurb), h('div.row', needs, !ready && e.key ? h('button.btn.ghost.sm', { onclick: (ev) => { ev.stopPropagation(); go('settings', { focus: e.key === 'cocoonCode' ? 'account' : 'keys' }); } }, e.key === 'cocoonCode' ? 'Get a free code →' : 'Add key →') : null));
+        h('b', e.name), h('span.hint', e.blurb), h('div.row', needs, !ready && e.key && id !== 'custom' && !(id === 'openrouter' && K.openrouter) ? h('button.btn.ghost.sm', { onclick: (ev) => { ev.stopPropagation(); go('settings', { focus: e.key === 'cocoonCode' ? 'account' : 'keys' }); } }, e.key === 'cocoonCode' ? 'Ask for access →' : 'Add key →') : null));
       const s = on ? sub(id) : null;
       if (s) c.append(h('div.sub', s));
       g.append(c);
@@ -403,6 +455,46 @@ async function models(arg) {
     const m = hearModel(S.whisperModel);
     const ready = (S.whisperDownloaded || []).includes(S.whisperModel);
     return h('div.hint', ready ? 'Using ' + (m ? m.name : S.whisperModel) + '. ' : 'Download a hearing model first. ', h('a', { href: '#', onclick: toLibrary('hear') }, 'Open the library ↓'));
+  }
+  /* OpenRouter: pick from its live list, with the price and whether it reads pictures. */
+  function openrouterSub() {
+    const input = h('input', { type: 'text', value: S.openrouterModel, placeholder: 'Search, e.g. claude, gemini, llama', list: 'or-models', spellcheck: false });
+    const dl = h('datalist#or-models');
+    const info = h('span.hint', K.openrouter ? 'Loading OpenRouter’s models…' : 'Add your OpenRouter key in Settings first; then pick a model here.');
+    let models = [];
+    const describe = () => {
+      const m = models.find((x) => x.id === input.value.trim());
+      if (!input.value.trim()) { info.textContent = models.length ? models.length + ' models. Type to search.' : info.textContent; return; }
+      if (!m) { info.textContent = models.length ? 'Not in OpenRouter’s list. Check the name.' : ''; return; }
+      const price = m.inPrice != null ? '$' + m.inPrice.toFixed(2) + ' in / $' + (m.outPrice || 0).toFixed(2) + ' out per million tokens' : '';
+      info.textContent = [m.name, price, m.images === true ? 'reads pictures' : m.images === false ? 'text only: sketches, photos and screenshots are skipped' : ''].filter(Boolean).join(' · ');
+    };
+    input.addEventListener('input', describe);
+    input.addEventListener('change', async () => { await save({ openrouterModel: input.value.trim() }); describe(); });
+    api.openrouter.models().then((r) => {
+      if (!r.ok) { info.textContent = r.message || 'Couldn’t load the list. You can still type a model name.'; return; }
+      models = r.models;
+      dl.append(...models.slice(0, 600).map((m) => h('option', { value: m.id }, m.name)));
+      describe();
+    });
+    return h('div', { style: 'display:grid;gap:8px' }, h('label.field', h('span', 'Model'), input), dl, info,
+      h('a.hint', { href: 'https://openrouter.ai/models', target: '_blank' }, 'Browse OpenRouter’s models ↗'));
+  }
+  /* Any OpenAI-compatible service: one address and key, a model for each job. */
+  function customSub(kind) {
+    const base = h('input', { type: 'url', value: S.customBase, placeholder: 'https://api.example.com/v1', spellcheck: false });
+    const model = h('input', { type: 'text', value: kind === 'hear' ? S.customHearModel : S.customModel, placeholder: kind === 'hear' ? 'e.g. whisper-large-v3' : 'e.g. llama-4-70b-instruct', spellcheck: false });
+    const msg = h('span.hint', K.custom ? 'Key saved in Settings.' : 'If it needs a key, add it in Settings › Your own API keys.');
+    base.addEventListener('change', async () => {
+      const v = base.value.trim().replace(/\/+$/, '');
+      if (v && !/^https:\/\//i.test(v) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(v)) { msg.textContent = 'Use an https:// address, so your key and meetings are encrypted on the way. http works only for a server on this computer.'; return; }
+      await save({ customBase: v }); msg.textContent = 'Saved.';
+    });
+    model.addEventListener('change', () => save(kind === 'hear' ? { customHearModel: model.value.trim() } : { customModel: model.value.trim() }));
+    return h('div', { style: 'display:grid;gap:8px' },
+      h('label.field', h('span', 'Web address (the part before /chat/completions)'), base),
+      h('label.field', h('span', kind === 'hear' ? 'Speech model' : 'Model'), model), msg,
+      h('button.btn.ghost.sm', { style: 'justify-self:start', onclick: async () => { msg.textContent = 'Testing…'; const r = await api.keys.test('custom'); msg.textContent = r.message; } }, 'Test the connection'));
   }
   function localWriteSub() {
     const base = h('input', { type: 'text', value: S.localBase, onchange: (e) => save({ localBase: e.target.value.trim() }) });
@@ -431,7 +523,7 @@ async function localLibrary(page) {
   lib.append(h('div.rec',
     h('div.eyebrow', 'Suggested for this computer'),
     h('p', h('b', recH.name), ' to hear and ', h('b', recW.name), ' to write' + (mem ? ': both run comfortably in ' + mem + ' GB.' : '.')),
-    h('p.hint', 'Sinhala, or Sinhala mixed with English: no offline model hears it well yet. Hear with Cocoon Cloud (free) or Gemini, and keep the writing on this computer if you want.')));
+    h('p.hint', 'Sinhala, or Sinhala mixed with English: no offline model hears it well yet. Hear with Gemini (your key) or Cocoon Cloud (by request), and keep the writing on this computer if you want.')));
   lib.append(h('div.seg', segBtn('write', 'Writing notes', WRITE_MODELS.length), segBtn('hear', 'Hearing speech', HEAR_MODELS.length)));
   const body = h('div.lib-body');
   lib.append(body);
@@ -626,23 +718,56 @@ async function settingsView(arg) {
   const page = h('div.page');
   page.append(h('div.page-head', h('div.grow', h('h1', 'Settings'), h('p', 'Everything here stays on this computer. API keys are encrypted with your ' + (mac ? 'Mac’s keychain' : 'Windows account') + '.'))));
 
-  /* Cocoon account */
-  const email = h('input', { type: 'email', value: S.cocoonEmail, placeholder: 'you@company.lk' });
-  const code = h('input', { type: 'password', placeholder: K.cocoonCode ? 'Saved ' + K.cocoonCode : '6-digit code', autocomplete: 'off' });
-  const accMsg = h('div.hint');
-  const account = h('div.card#account',
-    h('div.eyebrow', 'Cocoon Cloud: free'), h('p.hint', { style: 'margin:6px 0 12px' }, 'Free meeting notes and dictation on Cocoon’s servers, with Gemini for Sinhala and Tamil. A few meetings a day; add your own key for unlimited use.'),
-    h('div.grid2', h('label.field', h('span', 'Email'), email), h('label.field', h('span', 'Code'), code)),
-    h('div.row', h('button.btn.sm', { onclick: async () => {
-      if (!email.value.includes('@')) { toast('Enter your email', true); return; }
-      const r = await api.account.signup({ email: email.value }).catch((e) => ({ ok: false, message: e.message }));
-      accMsg.textContent = r.ok ? 'Code sent. Check your inbox (and spam).' : (r.message || 'Couldn’t send a code.');
-    } }, 'Email me a code'), h('button.btn.primary.sm', { onclick: async () => {
-      if (!code.value.trim() && !K.cocoonCode) { toast('Enter the code from the email', true); return; }
-      const r = await api.account.verify({ email: email.value, code: code.value.trim() || undefined });
-      if (r.ok) { K = await api.keys.status(); accMsg.textContent = 'Connected ✓ ' + (r.remaining != null ? r.remaining + ' free meetings left today.' : ''); code.value = ''; code.placeholder = 'Saved ' + K.cocoonCode; }
-      else accMsg.textContent = r.message || 'That code wasn’t accepted.';
-    } }, 'Connect'), accMsg));
+  /* Cocoon Cloud: by request in the app. Ask, get approved, get a code by email. */
+  const accMsg = h('div.hint', { style: 'margin-top:8px' });
+  const account = h('div.card#account');
+  const drawAccount = () => {
+    account.innerHTML = '';
+    const connected = !!(S.cocoonEmail && K.cocoonCode);
+    account.append(h('div.eyebrow', 'Cocoon Cloud: by request'),
+      h('p.hint', { style: 'margin:6px 0 12px' }, 'Meeting notes, dictation and picture reading on Cocoon’s servers, with Gemini for Sinhala and Tamil. A few meetings a day. It’s by request: ask below and we’ll email you a code when it’s approved. Or use a model on this computer, or your own key below.'));
+    if (connected) {
+      account.append(h('div.row', { style: 'gap:10px' }, h('span.tag.green', 'Connected'), h('span', S.cocoonEmail),
+        h('button.btn.ghost.sm', { onclick: async () => { const r = await api.account.verify({ email: S.cocoonEmail }); accMsg.textContent = r.ok ? 'Working. ' + (r.remaining != null ? r.remaining + ' meetings left today.' : '') : (r.message || 'Not working.'); } }, 'Check'),
+        h('button.btn.ghost.sm', { onclick: async () => { if (!confirm('Disconnect Cocoon Cloud on this computer? You can connect again with the same code.')) return; K = await api.account.disconnect(); drawAccount(); } }, 'Disconnect')), accMsg);
+      return;
+    }
+    const name = h('input', { placeholder: 'Your name', maxLength: 120 });
+    const email = h('input', { type: 'email', value: S.cocoonEmail, placeholder: 'you@company.lk', maxLength: 200 });
+    const org = h('input', { placeholder: 'Company or organisation (optional)', maxLength: 160 });
+    const reason = h('textarea', { rows: 2, placeholder: 'What will you use it for? (board meetings, client calls, classes…)', maxLength: 1000 });
+    const ask = h('button.btn.primary.sm', { onclick: async () => {
+      if (!name.value.trim()) { toast('Add your name', true); return; }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) { toast('Enter your email', true); return; }
+      ask.disabled = true; accMsg.textContent = 'Sending…';
+      const r = await api.account.request({ email: email.value, name: name.value, org: org.value, reason: reason.value });
+      ask.disabled = false;
+      accMsg.textContent = r.ok ? (r.status === 'approved' ? (r.message || 'You already have access.') : 'Thanks. Your request is with Cocoon. When it’s approved you’ll get an email with your code: enter it below.') : (r.message || 'Couldn’t send that. Try again later.');
+      if (r.ok) S.cocoonEmail = email.value.trim();
+    } }, 'Ask for access');
+    const cEmail = h('input', { type: 'email', value: S.cocoonEmail, placeholder: 'The email you asked with' });
+    const code = h('input', { type: 'password', placeholder: '6-digit code', autocomplete: 'off', inputMode: 'numeric', maxLength: 6 });
+    account.append(
+      h('div.grid2', h('label.field', h('span', 'Name'), name), h('label.field', h('span', 'Email'), email)),
+      h('div.grid2', h('label.field', h('span', 'Organisation'), org), h('label.field', h('span', 'Use'), reason)),
+      h('div.row', ask),
+      h('div.eyebrow', { style: 'margin-top:16px' }, 'Approved? Enter your code'),
+      h('div.grid2', h('label.field', h('span', 'Email'), cEmail), h('label.field', h('span', 'Code'), code)),
+      h('div.row', { style: 'gap:10px' },
+        h('button.btn.primary.sm', { onclick: async () => {
+          if (!cEmail.value.includes('@') || !/^\d{6}$/.test(code.value.trim())) { toast('Enter your email and the 6-digit code from the email', true); return; }
+          const r = await api.account.verify({ email: cEmail.value.trim(), code: code.value.trim() });
+          if (r.ok) { K = await api.keys.status(); S.cocoonEmail = cEmail.value.trim(); drawAccount(); accMsg.textContent = 'Connected. ' + (r.remaining != null ? r.remaining + ' meetings left today.' : ''); }
+          else accMsg.textContent = r.message || 'That code wasn’t accepted.';
+        } }, 'Connect'),
+        h('button.linkish', { onclick: async () => {
+          if (!cEmail.value.includes('@')) { toast('Enter your email', true); return; }
+          const r = await api.account.signup({ email: cEmail.value.trim() });
+          accMsg.textContent = r.ok ? 'Sent. Check your inbox (and spam).' : (r.message || 'Couldn’t send it.');
+        } }, 'Email my code again')),
+      accMsg);
+  };
+  drawAccount();
   page.append(account);
 
   /* Keys */
@@ -652,6 +777,8 @@ async function settingsView(arg) {
     ['gemini', 'Gemini (Google)', 'https://aistudio.google.com/api-keys'],
     ['openai', 'OpenAI', 'https://platform.openai.com/api-keys'],
     ['elevenlabs', 'ElevenLabs', 'https://elevenlabs.io/app/settings/api-keys'],
+    ['openrouter', 'OpenRouter (hundreds of models)', 'https://openrouter.ai/settings/keys'],
+    ['custom', 'Your OpenAI-compatible service', null],
     ['local', 'Local server key (optional)', null],
   ];
   for (const [name, label, url] of KEYDEF) {
@@ -669,9 +796,9 @@ async function settingsView(arg) {
 
   /* Languages */
   page.append(h('h2.section', 'Languages'), h('div.card',
-    setrow('Meetings are usually in', 'You can change it in the panel for each meeting.', select(S.lang, LANGS, (v) => save({ lang: v }))),
-    setrow('Write Sinhala and Tamil speech as', 'In the transcript.', select(S.script, { native: 'Sinhala and Tamil script', roman: 'English letters (Singlish / Tanglish)' }, (v) => save({ script: v }))),
-    setrow('Write the notes in', 'Notes can be in another language than the meeting.', select(S.notesLang, { en: 'English', si: 'Sinhala', ta: 'Tamil' }, (v) => save({ notesLang: v }))),
+    setrow('Meetings are usually in', 'You can change it in the panel for each meeting. Any of them can be mixed with English.', langSelect(S.lang, (v) => save({ lang: v }))),
+    setrow('Write the speech as', 'In the transcript.', select(S.script, { native: 'Each language in its own script', roman: 'English letters (Singlish, Tanglish, Hinglish…)' }, (v) => save({ script: v }))),
+    setrow('Write the notes in', 'Notes can be in another language than the meeting.', langSelect(S.notesLang, (v) => save({ notesLang: v }), { skip: ['mix', 'any'] })),
     h('label.field', { style: 'margin-top:10px' }, h('span', 'Names and words to spell right (for hearing, notes and dictation)'),
       h('textarea', { rows: 2, placeholder: 'Ruwani, Nimal Perera, Dialog, HNB, KPI, OKR', value: S.vocab, onchange: (e) => save({ vocab: e.target.value }) }))));
 
@@ -780,6 +907,8 @@ async function settingsView(arg) {
     h('p.hint', 'Voice prints stay in this app’s data folder and are never uploaded. Names, not voice prints, are sent with the transcript when notes are written.')));
   showKnown();
 
+  More.settingsSections(page);
+
   /* Permissions */
   const pstate = (v) => v === 'granted' || v === true ? h('span.tag.green', 'Allowed') : h('span.tag.amber', 'Not allowed');
   const perm = h('div.card#perms',
@@ -812,6 +941,10 @@ async function settingsView(arg) {
   templates = await api.templates.list();
   if (S.platform !== 'darwin') document.body.classList.add('win');
   followLook(api, S.look);
+  More.init({ api, h, toast, go: (v, a) => go(v, a), setrow, toggle, select, save, S: () => S, fmtDate, fmtDur, content });
+  Sketch.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, save, content });
+  Pictures.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content });
+  Imports.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content, langSelect, templateSelect: (v) => templateSelect(v) });
   showBrand();
   renderChip();
   go('meetings');
