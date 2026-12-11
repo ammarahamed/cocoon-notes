@@ -102,4 +102,4 @@ build/          App and tray icons
 
 MIT, see [LICENSE](LICENSE). The code is yours to use, change and share.
 
-The Cocoon name, the "cocoon." wordmark and the Cocoon logo are trademarks of Cocoon and aren't covered by the MIT licence. If you ship your own version, please give it your own name and icon.
+The Cocoon name, the "cocoon." wordmark and the Cocoon logo are trademarks of Cocoon and aren't covered by the MIT licence (see [TRADEMARKS.md](TRADEMARKS.md)). If you ship your own version, please give it your own name and icon.
