@@ -38,21 +38,21 @@ Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT lice
 | Gemini with your key: Gemini Transcribe 1 for English, Gemini 4 for Sinhala, Tamil and mixed speech | Claude with your key: Opus 5.5, Sonnet 5.5, Haiku 5.5 |
 | ElevenLabs Scribe v3 with your key | Gemini with your key: Gemini 4 |
 | OpenAI gpt-transcribe with your key | OpenAI with your key: GPT-6.2 |
-| On this computer: 11 offline models (Whisper, Moonshine, Tamil-trained Whisper), downloaded once | On this computer: 25 Ollama models picked for notes, or any other by name |
+| Local, on-device: 11 offline speech models (Whisper, Moonshine and Tamil-trained Whisper), downloaded once inside the app | Local, on-device: 25 open models through Ollama, chosen for meeting notes, plus any other Ollama model by name |
 
-Keys are encrypted with your Mac's keychain or your Windows account and only ever sent to the provider they belong to. With Claude Opus and Sonnet, the app turns on Anthropic's server-side fallbacks, so a busy model is retried on another instead of failing.
+Keys are encrypted with the macOS keychain or the Windows user account, and are only ever sent to the provider they belong to. With Claude Opus and Sonnet, the app turns on Anthropic's server-side fallbacks, so a busy model is retried on another instead of failing.
 
 **A note on Gemini keys:** turn on billing for your key's project in Google AI Studio. On the free tier Google may use what you send to improve its models.
 
-**Which model for Sinhala and Tamil?** Gemini, by a clear margin today, either through Cocoon Cloud or your own key. Gemini Transcribe 1 is used for English because Google's list of its languages doesn't include Sinhala or Tamil yet. Local Whisper is fine for English; for offline Tamil, the Tamil-trained Whisper models in the library do better. No offline model handles Sinhala well yet.
+**Which model for Sinhala and Tamil?** Gemini, by a clear margin today, through Cocoon Cloud or a personal key. Gemini Transcribe 1 handles English, because Google's list of its languages doesn't include Sinhala or Tamil yet. Local Whisper is fine for English; for offline Tamil, the Tamil-trained Whisper models in the library do better. No offline model handles Sinhala well yet.
 
 ## Local model library
 
-Open **Models** and scroll to **Local model library**. It lists every model the app can download, says what each is good for and who it suits, and reads your computer's memory and free disk space to mark each one *Runs well here*, *Tight* or *Too big*. It also suggests a pair for your machine. Hearing models run inside the app (on the graphics chip when there is one); writing models run in [Ollama](https://ollama.com/download), a free app, and you can type the name of any other Ollama model too.
+Cocoon Notes includes a built-in library of local models, under **Models › Local model library**. Each entry says what the model is good for and who it suits. The app reads the device's memory and free disk space, rates every model *Runs well*, *Tight* or *Too big* for that machine, and suggests a pairing. Hearing models run inside the app, on the GPU where one is available. Writing models run through [Ollama](https://ollama.com/download), a free model runner, and any other Ollama model can be added by name.
 
-**Quick picks**
+**Recommended pairings by memory**
 
-| Your computer's memory | Hear with | Write with |
+| Memory | Hearing | Writing |
 |---|---|---|
 | 8 GB | Whisper Small (Moonshine Base for dictation) | Qwen 3.5 4B |
 | 16 GB | Whisper Large v3 Turbo | Qwen 3.5 9B, or Gemma 4 12B for the most polished writing |
@@ -61,7 +61,7 @@ Open **Models** and scroll to **Local model library**. It lists every model the 
 | 48 GB or more | Whisper Large v3 Turbo | Qwen 3.5 35B |
 | 96 GB or more | Whisper Large v3 Turbo | gpt-oss 120B |
 
-Sinhala, and Sinhala mixed with English: no offline model hears it well yet. Hear with Cocoon Cloud or Gemini and keep the writing local if you want the notes to stay on your computer.
+No offline model transcribes Sinhala, or Sinhala mixed with English, reliably yet. For those meetings, hearing should use Cocoon Cloud or Gemini; writing can still run locally, so the notes themselves never leave the device.
 
 ### Hearing models (speech to text)
 
@@ -109,7 +109,7 @@ Sinhala, and Sinhala mixed with English: no offline model hears it well yet. Hea
 | Qwen 3.5 122B (Alibaba) | `qwen3.5:122b` | 81 GB | 128 GB+ | Yes | The largest Qwen 3.5: the best offline quality for mixed-language meetings. | 128 GB machines. |
 | Mistral Medium 3.5 (Mistral) | `mistral-medium-3.5` | 80 GB | 128 GB+ | Yes | Mistral’s flagship: careful instructions, reasoning and writing in one model. | 128 GB machines in privacy-first organisations. |
 
-Sizes are the downloads as of December 2026. "Memory" is what we suggest; Macs let models use about two thirds of their memory, so the app checks the real figure for you.
+Download sizes as of December 2026. Memory figures are recommendations: macOS lets models use about two thirds of system memory, and the app checks the actual figure on each machine.
 
 ## Install
 
@@ -160,8 +160,8 @@ build/          App and tray icons
 
 ## Privacy
 
-- Audio is sent only to the hearing model you chose, in short clips, and isn't stored by Cocoon Cloud. With the local models nothing leaves your computer.
-- Transcripts, notes and screenshots are files on your computer. Delete a meeting and its folder goes to the Trash.
+- Audio goes only to the chosen hearing model, in short clips, and isn't stored by Cocoon Cloud. With local models, nothing leaves the device.
+- Transcripts, notes and screenshots are stored as plain files on the device. Deleting a meeting moves its folder to the Trash.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.
 
 ## Licence
