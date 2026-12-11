@@ -29,7 +29,8 @@ contextBridge.exposeInMainWorld('cocoon', {
     onStart: on('dict:start'), onStop: on('dict:stop'), onCancel: on('dict:cancel'), onHandsFree: on('dict:handsfree'), onHistory: on('dict:history'),
   },
   models: {
-    ollamaStatus: invoke('ollama:status'), ollamaPull: invoke('ollama:pull'),
+    ollamaStatus: invoke('ollama:status'), ollamaPull: invoke('ollama:pull'), ollamaCancel: invoke('ollama:cancel'), ollamaDelete: invoke('ollama:delete'),
+    sysInfo: invoke('sys:info'),
     whisperDownload: invoke('whisper:download'), whisperRemove: invoke('whisper:remove'), onProgress: on('models:progress'),
   },
   engine: {

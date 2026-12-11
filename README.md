@@ -38,13 +38,78 @@ Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT lice
 | Gemini with your key: Gemini Transcribe 1 for English, Gemini 4 for Sinhala, Tamil and mixed speech | Claude with your key: Opus 5.5, Sonnet 5.5, Haiku 5.5 |
 | ElevenLabs Scribe v3 with your key | Gemini with your key: Gemini 4 |
 | OpenAI gpt-transcribe with your key | OpenAI with your key: GPT-6.2 |
-| On this computer: Whisper large-v3-turbo, downloaded once, runs offline | On this computer: any Ollama model (Qwen 3.5, Gemma 4 and others), downloaded from inside the app |
+| On this computer: 11 offline models (Whisper, Moonshine, Tamil-trained Whisper), downloaded once | On this computer: 25 Ollama models picked for notes, or any other by name |
 
 Keys are encrypted with your Mac's keychain or your Windows account and only ever sent to the provider they belong to. With Claude Opus and Sonnet, the app turns on Anthropic's server-side fallbacks, so a busy model is retried on another instead of failing.
 
 **A note on Gemini keys:** turn on billing for your key's project in Google AI Studio. On the free tier Google may use what you send to improve its models.
 
-**Which model for Sinhala and Tamil?** Gemini, by a clear margin today, either through Cocoon Cloud or your own key. Gemini Transcribe 1 is used for English because Google's list of its languages doesn't include Sinhala or Tamil yet. Local Whisper is fine for English but rough on Sinhala and Tamil.
+**Which model for Sinhala and Tamil?** Gemini, by a clear margin today, either through Cocoon Cloud or your own key. Gemini Transcribe 1 is used for English because Google's list of its languages doesn't include Sinhala or Tamil yet. Local Whisper is fine for English; for offline Tamil, the Tamil-trained Whisper models in the library do better. No offline model handles Sinhala well yet.
+
+## Local model library
+
+Open **Models** and scroll to **Local model library**. It lists every model the app can download, says what each is good for and who it suits, and reads your computer's memory and free disk space to mark each one *Runs well here*, *Tight* or *Too big*. It also suggests a pair for your machine. Hearing models run inside the app (on the graphics chip when there is one); writing models run in [Ollama](https://ollama.com/download), a free app, and you can type the name of any other Ollama model too.
+
+**Quick picks**
+
+| Your computer's memory | Hear with | Write with |
+|---|---|---|
+| 8 GB | Whisper Small (Moonshine Base for dictation) | Qwen 3.5 4B |
+| 16 GB | Whisper Large v3 Turbo | Qwen 3.5 9B, or Gemma 4 12B for the most polished writing |
+| 24 GB | Whisper Large v3 Turbo | gpt-oss 20B |
+| 32 GB | Whisper Large v3 Turbo | Qwen 3.5 27B |
+| 48 GB or more | Whisper Large v3 Turbo | Qwen 3.5 35B |
+| 96 GB or more | Whisper Large v3 Turbo | gpt-oss 120B |
+
+Sinhala, and Sinhala mixed with English: no offline model hears it well yet. Hear with Cocoon Cloud or Gemini and keep the writing local if you want the notes to stay on your computer.
+
+### Hearing models (speech to text)
+
+| Model | Download | Languages | Good for | Suits |
+|---|---|---|---|---|
+| Whisper Large v3 Turbo | 1.6 GB | 99 languages | The most accurate offline hearing: English and Tamil, plus 97 other languages. Handles accents and people talking fast. Weak on Sinhala, like every offline model today. | Most people with a recent Mac (M1 or newer) or a PC with a graphics card. |
+| Lite Whisper Turbo | 1 GB | English | A trimmed Turbo: about a third smaller and quicker, with nearly the same English accuracy. Its makers tested it on English; use full Turbo for Tamil. | English meetings on a laptop that finds Turbo slow. |
+| Whisper Small | 410 MB | 99 languages | A good balance of speed and accuracy in many languages. | Older laptops, or anyone short on disk space. |
+| Whisper Small (English) | 410 MB | English | English only, so it is noticeably more accurate in English than the same-size multilingual model. | English-only meetings on an 8 GB laptop. |
+| Whisper Base | 170 MB | 99 languages | Small and quick. Fine for clear speech in a quiet room. | Very old computers. Expect mistakes on names and accents. |
+| Whisper Base (English) | 170 MB | English | Quick English dictation with low memory use. | Dictating short English notes on an old laptop. |
+| Whisper Tiny | 100 MB | 99 languages | The smallest Whisper. Useful for trying offline hearing before a bigger download. | Testing only; too rough for real meetings. |
+| Moonshine Base | 160 MB | English | Built for live dictation: very fast on short phrases, even without a graphics chip. Best on short clips; pick Whisper for long meetings. | Hold-to-talk dictation in English on any computer. |
+| Moonshine Tiny | 80 MB | English | The fastest option. English dictation on almost any machine. Best on short clips. | Old or low-power laptops where every second counts. |
+| Whisper Tamil Medium | 1.1 GB | Tamil | Whisper retrained on Tamil speech. Clearly better than standard Whisper for pure Tamil. Tamil only: English words may come out in Tamil script, so Tanglish can read oddly. Use Gemini for mixed speech. | Tamil meetings that must stay offline. |
+| Whisper Tamil Small | 590 MB | Tamil | The lighter Tamil-trained Whisper. Tamil only. | Tamil meetings on an 8 GB laptop. |
+
+### Writing models (notes, clean-up, questions)
+
+| Model | Ollama name | Download | Memory | Screenshots | Good for | Suits |
+|---|---|---|---|---|---|---|
+| Qwen 3.5 4B (Alibaba) | `qwen3.5:4b` | 3.3 GB | 8 GB+ | Yes | The best meeting notes you can get on an 8 GB computer. | 8 GB Macs and everyday laptops. |
+| Gemma 4 E2B (Google) | `gemma4:e2b` | 4.6 GB | 8 GB+ | Yes | Google’s small model. Follows your template closely. | 8 GB machines, when Qwen’s style isn’t to your taste. |
+| Ministral 3 3B (Mistral) | `ministral-3:3b` | 3 GB | 8 GB+ | Yes | Small but reads very long transcripts (256K), so whole-day workshops fit. | Long sessions on a small machine. |
+| Qwen 3.5 2B (Alibaba) | `qwen3.5:2b` | 2.7 GB | 8 GB+ | Yes | Quick tidy-ups and short English calls. | Older 8 GB laptops that struggle with 4B. |
+| Granite 4.2 3B (IBM) | `granite4.2:3b` | 2.2 GB | 8 GB+ | No | Plain, businesslike summaries. Made for company use; Apache 2.0 licence. | Teams that need a model their IT department already trusts. |
+| Nemotron 3 Nano 4B (NVIDIA) | `nemotron-3-nano:4b` | 2.8 GB | 8 GB+ | No | Small, quick and good with long transcripts. Runs best on NVIDIA graphics cards. | Windows PCs with an NVIDIA card. |
+| Llama 3.2 3B (Meta) | `llama3.2:3b` | 2 GB | 8 GB+ | No | An older, very steady English writer. | English-only meetings on old hardware. Qwen 3.5 4B usually writes better. |
+| Qwen 3.5 0.8B (Alibaba) | `qwen3.5:0.8b` | 1 GB | 4 GB+ | Yes | Dictation clean-up only. Too small to write good meeting notes. | Very old machines where nothing else fits. |
+| Qwen 3.5 9B (Alibaba) | `qwen3.5:9b` | 6.6 GB | 16 GB+ | Yes | Our default. The best all-rounder at 16 GB: clear notes, and good with mixed languages. | Most people with a 16 GB Mac or PC. |
+| Gemma 4 12B (Google) | `gemma4:12b` | 7.7 GB | 16 GB+ | Yes | The strongest writer that fits in 16 GB, and the best at matching a custom template exactly. | People who care most about polished writing. |
+| Gemma 4 E4B (Google) | `gemma4:e4b` | 6.6 GB | 16 GB+ | Yes | Quick and light for its quality. | 16 GB machines that also run heavy apps during calls. |
+| Ministral 3 8B (Mistral) | `ministral-3:8b` | 6 GB | 16 GB+ | Yes | Tidy, well-structured notes and a very long memory (256K). Strong in European languages. | Long meetings and multi-hour workshops. |
+| LFM 2.5 8B (Liquid AI) | `lfm2.5` | 5.2 GB | 16 GB+ | No | The fastest model at this size: notes in seconds. Less polished writing. | People who want speed over polish. |
+| Ministral 3 14B (Mistral) | `ministral-3:14b` | 9.1 GB | 24 GB+ | Yes | A step up in reasoning from the 8B, with the same long memory. | 24 GB machines, or 16 GB with nothing else open. |
+| gpt-oss 20B (OpenAI) | `gpt-oss:20b` | 14 GB | 24 GB+ | No | Thinks before it writes, so it is the best at decisions, owners and deadlines. Text only. | 24 GB+ machines where action items matter most. |
+| Qwen 3.5 27B (Alibaba) | `qwen3.5:27b` | 17 GB | 32 GB+ | Yes | Close to cloud quality. Our pick for mixed-language meetings when you must stay offline. | 32 GB Macs (M-series Pro or Max) and workstations. |
+| Gemma 4 26B (Google) | `gemma4:26b` | 16 GB | 32 GB+ | Yes | Big-model quality at small-model speed: only 4B of it works on each word. | 32 GB machines that want quick answers in the panel. |
+| Gemma 4 31B (Google) | `gemma4:31b` | 19 GB | 32 GB+ | Yes | Google’s best open model. Excellent writing and template-following. | 32 GB+ machines; slower than the 26B. |
+| Qwen 3.6 27B (Alibaba) | `qwen3.6:27b` | 17 GB | 32 GB+ | Yes | The newest Qwen. Sharper reasoning; notes are similar to Qwen 3.5 27B. | People who also use it for other work in Ollama. |
+| Muse Glimmer 30B (Meta) | `muse-glimmer` | 18 GB | 32 GB+ | Yes | Meta’s newest open model, built to run all day on one machine. Apache 2.0 licence. | 32 GB machines that keep a model loaded all day. |
+| Inkling 2 Mini (Thinking Machines) | `inkling-2-mini` | 19 GB | 32 GB+ | Yes | Reads up to a million tokens at once: a full conference day fits in one go. | Very long recordings, such as all-day workshops. |
+| Qwen 3.5 35B (Alibaba) | `qwen3.5:35b` | 22 GB | 48 GB+ | Yes | Fast for its size (3B active) with notes better than the 27B. | 48 GB+ machines. |
+| gpt-oss 120B (OpenAI) | `gpt-oss:120b` | 65 GB | 96 GB+ | No | Near the best cloud models for reasoning, on your own machine. Text only. | Mac Studio or workstations with 96 GB+. |
+| Qwen 3.5 122B (Alibaba) | `qwen3.5:122b` | 81 GB | 128 GB+ | Yes | The largest Qwen 3.5: the best offline quality for mixed-language meetings. | 128 GB machines. |
+| Mistral Medium 3.5 (Mistral) | `mistral-medium-3.5` | 80 GB | 128 GB+ | Yes | Mistral’s flagship: careful instructions, reasoning and writing in one model. | 128 GB machines in privacy-first organisations. |
+
+Sizes are the downloads as of December 2026. "Memory" is what we suggest; Macs let models use about two thirds of their memory, so the app checks the real figure for you.
 
 ## Install
 
@@ -88,7 +153,8 @@ npm run dist:win
 src/main/       Electron main process: windows, tray, hotkeys, model calls, meeting files
 src/preload.cjs The bridge the windows use (they never see an API key)
 src/renderer/   Home window, meeting panel, dictation pill, local speech engine
-src/shared/     Prompts and templates, shared word for word with mycocoon.life/notetaker
+src/shared/     Prompts and templates, shared word for word with mycocoon.life/notetaker,
+                and local-models.js, the model library and its guidance
 build/          App and tray icons
 ```
 

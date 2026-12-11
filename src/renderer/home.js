@@ -1,4 +1,5 @@
 /* The main window: meetings, dictation, templates, models, settings. */
+import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel } from '../shared/local-models.js';
 const api = window.cocoon;
 const content = document.getElementById('content');
 let S = null, K = null, view = 'meetings', templates = [];
@@ -57,17 +58,6 @@ const CLAUDE = { 'claude-opus-5-5': 'Claude Opus 5.5 (best)', 'claude-sonnet-5-5
 const GEM_WRITE = { 'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen (faster)', 'gemini-3.8-flash': 'Gemini 3.8 Flash (cheapest)' };
 const GEM_HEAR = { auto: 'Automatic (Transcribe 1 for English, Gemini 4 for the rest)', 'gemini-transcribe-1': 'Gemini Transcribe 1 for everything', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen for everything', 'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite (cheapest)' };
 const OPENAI = { 'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-6.2-astra': 'GPT-6.2 Astra (best)', 'gpt-6-luna': 'GPT-6 Luna (cheapest)' };
-const WHISPER = [
-  { id: 'onnx-community/whisper-large-v3-turbo', name: 'Whisper Large v3 Turbo', size: '~1.6 GB', note: 'Best quality; needs a recent Mac or a graphics card' },
-  { id: 'onnx-community/whisper-small', name: 'Whisper Small', size: '~250 MB', note: 'Good balance for most laptops' },
-  { id: 'onnx-community/whisper-base', name: 'Whisper Base', size: '~80 MB', note: 'Fastest; English mostly' },
-];
-const OLLAMA_PICKS = [
-  { id: 'qwen3.5:9b', name: 'Qwen 3.5 9B', size: '~6 GB', note: 'Best all-rounder for 16 GB machines; reads Sinhala and Tamil' },
-  { id: 'gemma4:e4b', name: 'Gemma 4 E4B', size: '~3 GB', note: 'Light and quick, for 8 GB machines' },
-  { id: 'gemma4:12b', name: 'Gemma 4 12B', size: '~8 GB', note: 'Strong writing; can read screenshots' },
-  { id: 'qwen3.5:27b', name: 'Qwen 3.5 27B', size: '~17 GB', note: 'Near cloud quality on 32 GB+ machines' },
-];
 function engineReady(kind, id) {
   const e = (kind === 'hear' ? HEAR : WRITE)[id];
   if (!e) return false;
@@ -349,15 +339,32 @@ async function templatesView() {
 }
 
 /* ── Models ── */
+let libTab = 'write', libFilter = 'all';
+const GB = 2 ** 30;
+const fmtGb = (gb) => gb >= 10 ? Math.round(gb) + ' GB' : gb >= 1 ? gb.toFixed(1).replace(/\.0$/, '') + ' GB' : Math.round(gb * 1000) + ' MB';
+const FIT = { good: ['green', 'Runs well here'], tight: ['amber', 'Tight: close other apps'], big: ['red', 'Too big for this computer'], unknown: [null, ''] };
+const LANG_TAG = { multi: '99 languages', en: 'English only', ta: 'Tamil only' };
+
+/* Re-draw the Models screen where the person was, instead of jumping to the top. */
+async function refreshModels(arg) {
+  if (view !== 'models') return;
+  const y = content.scrollTop;
+  content.innerHTML = '';
+  await models(arg);
+  content.scrollTop = y;
+}
+
 async function models(arg) {
+  arg = arg || {};
+  if (arg.tab) libTab = arg.tab;
   const page = h('div.page');
   page.append(h('div.page-head', h('div.grow', h('h1', 'Models'), h('p', 'Pick what hears the meeting and what writes the notes. Mix them freely: hear with Cocoon Cloud and write with your own Claude, or keep everything on this computer.'))));
-  if (arg && arg.message) page.append(h('div.warn', arg.message));
+  if (arg.message) page.append(h('div.warn', arg.message));
   page.append(h('h2.section', 'Hearing (speech to text)'));
   page.append(choices('hear', HEAR, (id) => {
     if (id === 'gemini') return select(S.geminiHear, GEM_HEAR, (v) => save({ geminiHear: v }));
     if (id === 'openai') return select(S.openaiHear, { 'gpt-transcribe': 'gpt-transcribe' }, (v) => save({ openaiHear: v }));
-    if (id === 'local') return whisperList();
+    if (id === 'local') return localHearSub();
     if (id === 'cocoon' && S.hear === 'cocoon') return select(S.geminiHear === 'gemini-transcribe-1' ? 'gemini-transcribe-1' : 'auto', { auto: 'Automatic (best model per language)', 'gemini-transcribe-1': 'Prefer Gemini Transcribe 1' }, (v) => save({ geminiHear: v }));
     return null;
   }));
@@ -368,10 +375,12 @@ async function models(arg) {
       h('span.hint', 'If Opus or Sonnet declines a request, Anthropic’s server-side fallback answers with its recommended model in the same call. Dictation clean-up uses Haiku 5.5 for speed.'));
     if (id === 'gemini') return select(S.geminiWrite, GEM_WRITE, (v) => save({ geminiWrite: v }));
     if (id === 'openai') return select(S.openaiModel, OPENAI, (v) => save({ openaiModel: v }));
-    if (id === 'local') return ollamaPanel();
+    if (id === 'local') return localWriteSub();
     return null;
   }));
   content.append(page);
+  await localLibrary(page);
+  if (arg.focus === 'library') document.getElementById('library')?.scrollIntoView({ block: 'start' });
 
   function choices(kind, defs, sub) {
     const g = h('div.grid2');
@@ -379,7 +388,7 @@ async function models(arg) {
       const on = S[kind] === id;
       const ready = engineReady(kind, id);
       const needs = !ready && e.key ? h('span.tag.amber', e.key === 'cocoonCode' ? 'Needs your Cocoon code' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
-      const c = h('div.choice' + (on ? '.on' : ''), { onclick: async (ev) => { if (ev.target.closest('.sub')) return; await save({ [kind]: id }); go('models'); } },
+      const c = h('div.choice' + (on ? '.on' : ''), { onclick: async (ev) => { if (ev.target.closest('.sub')) return; await save({ [kind]: id }); refreshModels(); } },
         h('b', e.name), h('span.hint', e.blurb), h('div.row', needs, !ready && e.key ? h('button.btn.ghost.sm', { onclick: (ev) => { ev.stopPropagation(); go('settings', { focus: e.key === 'cocoonCode' ? 'account' : 'keys' }); } }, e.key === 'cocoonCode' ? 'Get a free code →' : 'Add key →') : null));
       const s = on ? sub(id) : null;
       if (s) c.append(h('div.sub', s));
@@ -387,60 +396,224 @@ async function models(arg) {
     }
     return g;
   }
-  function whisperList() {
-    const box = h('div');
-    const have = new Set(S.whisperDownloaded || []);
-    for (const w of WHISPER) {
-      const bar = h('div.progress.hidden', h('i'));
-      const status = h('span.hint');
-      const use = have.has(w.id)
-        ? (S.whisperModel === w.id ? h('span.tag.green', 'In use') : h('button.btn.sm', { onclick: async () => { await save({ whisperModel: w.id }); go('models'); } }, 'Use'))
-        : h('button.btn.sm', { onclick: async (e) => {
-          e.target.disabled = true; bar.classList.remove('hidden'); status.textContent = 'Downloading…';
-          const r = await api.models.whisperDownload(w.id);
-          if (r.ok) { await save({ whisperModel: w.id }); toast(w.name + ' is ready'); go('models'); } else { status.textContent = r.message; e.target.disabled = false; }
-        } }, 'Download ' + w.size);
-      box.append(h('div.model-row', { 'data-model': w.id }, h('div', h('b', w.name), h('div.hint', w.note), status), use, bar));
-    }
-    return box;
+  function toLibrary(tab) { return (e) => { e.preventDefault(); libTab = tab; refreshModels({ focus: 'library' }); }; }
+  function localHearSub() {
+    const m = hearModel(S.whisperModel);
+    const ready = (S.whisperDownloaded || []).includes(S.whisperModel);
+    return h('div.hint', ready ? 'Using ' + (m ? m.name : S.whisperModel) + '. ' : 'Download a hearing model first. ', h('a', { href: '#', onclick: toLibrary('hear') }, 'Open the library ↓'));
   }
-  function ollamaPanel() {
-    const box = h('div', { style: 'display:grid;gap:8px' });
+  function localWriteSub() {
     const base = h('input', { type: 'text', value: S.localBase, onchange: (e) => save({ localBase: e.target.value.trim() }) });
     const model = h('input', { type: 'text', value: S.localModel, onchange: (e) => save({ localModel: e.target.value.trim() }) });
-    const status = h('div.hint', 'Checking for Ollama…');
-    const list = h('div');
-    box.append(h('label.field', h('span', 'Server (Ollama: localhost:11434/v1, LM Studio: localhost:1234/v1)'), base), h('label.field', h('span', 'Model'), model), status, list);
-    api.models.ollamaStatus().then((st) => {
-      status.innerHTML = '';
-      if (!st.running) { status.append('Ollama isn’t running. ', h('a', { href: 'https://ollama.com/download', target: '_blank' }, 'Install Ollama'), ' (free), open it, then come back. LM Studio works too.'); return; }
-      status.append('Ollama is running with ' + st.models.length + ' model' + (st.models.length === 1 ? '' : 's') + '.');
-      const installed = new Set(st.models.map((m) => m.name));
-      for (const p of OLLAMA_PICKS) {
-        const bar = h('div.progress.hidden', h('i'));
-        const has = installed.has(p.id) || installed.has(p.id + ':latest');
-        const btn = has
-          ? (S.localModel === p.id ? h('span.tag.green', 'In use') : h('button.btn.sm', { onclick: async () => { await save({ localModel: p.id }); go('models'); } }, 'Use'))
-          : h('button.btn.sm', { onclick: async (e) => {
-            e.target.disabled = true; bar.classList.remove('hidden');
-            const r = await api.models.ollamaPull(p.id);
-            if (r.ok) { await save({ localModel: p.id }); toast(p.name + ' is ready'); go('models'); } else { toast(r.message, true); e.target.disabled = false; }
-          } }, 'Download ' + p.size);
-        list.append(h('div.model-row', { 'data-model': p.id }, h('div', h('b', p.name), h('div.hint', p.note)), btn, bar));
-      }
-    });
-    return box;
+    return h('div', { style: 'display:grid;gap:8px' },
+      h('label.field', h('span', 'Model'), model),
+      h('label.field', h('span', 'Server (Ollama: localhost:11434/v1, LM Studio: localhost:1234/v1)'), base),
+      h('a.hint', { href: '#', onclick: toLibrary('write') }, 'Choose from the library ↓'));
   }
 }
+
+/* The local model library: what each model is good for, who should use it,
+   whether it fits this computer, and one click to download, use or remove. */
+async function localLibrary(page) {
+  const info = await api.models.sysInfo().catch(() => ({}));
+  const mem = Math.round((info.totalMem || 0) / GB);
+  const free = (info.freeDisk || 0) / GB;
+  const chipName = info.appleSilicon ? 'Apple silicon' : String(info.cpu || '').replace(/\((R|TM)\)|CPU|Processor|@.*$/gi, '').replace(/\s+/g, ' ').trim().slice(0, 30) || info.arch || '—';
+  const lib = h('div.lib#library');
+  page.append(lib);
+  lib.append(h('div.lib-head',
+    h('div', h('h2', 'Local model library'), h('p.hint', 'Free, private and offline once downloaded: nothing said in your meetings leaves this computer. Each model says what it is good for and who it suits.')),
+    h('div.sys', stat('Memory', mem ? mem + ' GB' : '—'), stat('Free space', free ? fmtGb(free) : '—'), stat('Chip', chipName))));
+  if (free && free < 8) lib.append(h('div.warn', 'Only ' + fmtGb(free) + ' free on this disk. Large models won’t fit: free up some space or choose a light model.'));
+  const recW = pickWriter(mem || 16), recH = pickHearer(mem || 16);
+  lib.append(h('div.rec',
+    h('div.eyebrow', 'Suggested for this computer'),
+    h('p', h('b', recH.name), ' to hear and ', h('b', recW.name), ' to write' + (mem ? ': both run comfortably in ' + mem + ' GB.' : '.')),
+    h('p.hint', 'Sinhala, or Sinhala mixed with English: no offline model hears it well yet. Hear with Cocoon Cloud (free) or Gemini, and keep the writing on this computer if you want.')));
+  lib.append(h('div.seg', segBtn('write', 'Writing notes', WRITE_MODELS.length), segBtn('hear', 'Hearing speech', HEAR_MODELS.length)));
+  const body = h('div.lib-body');
+  lib.append(body);
+  if (libTab === 'hear') hearTab(body); else await writeTab(body);
+
+  function segBtn(id, label, n) { return h('button' + (libTab === id ? '.on' : ''), { onclick: () => { libTab = id; libFilter = 'all'; refreshModels(); } }, label, h('span', String(n))); }
+  function stat(k, v) { return h('div', h('span', k), h('b', v)); }
+  function fitTag(gb) { const [c, t] = FIT[fitFor(gb, mem)]; return t ? h('span.tag' + (c ? '.' + c : ''), t) : null; }
+  function chips(F) { return h('div.chips', Object.entries(F).map(([k, [label]]) => h('button.chipf' + (libFilter === k ? '.on' : ''), { onclick: () => { libFilter = k; refreshModels(); } }, label))); }
+  function enoughDisk(gb, name) {
+    if (free && gb + 0.5 > free) { toast('Not enough free space for ' + name + ': it needs ' + fmtGb(gb) + ' and this disk has ' + fmtGb(free) + ' free.', true); return false; }
+    return true;
+  }
+  function bigOk(gb, name) { return fitFor(gb, mem) !== 'big' || confirm(name + ' needs about ' + fmtGb(gb + 1.5) + ' of memory and this computer has ' + mem + ' GB. It will be very slow or may not load. Download anyway?'); }
+  function row(id, kids, actions) {
+    return h('div.lm', { 'data-model': id }, h('div.lm-main', kids), h('div.lm-act', actions),
+      h('div.lm-dl.hidden', h('div.progress', h('i')), h('span.dl-status', 'Starting…'), h('button.btn.ghost.sm.dl-cancel.hidden', 'Stop')));
+  }
+  function startDl(el, cancel) {
+    if (!el) return;
+    el.querySelector('.lm-dl').classList.remove('hidden');
+    for (const b of el.querySelectorAll('.lm-act button')) b.disabled = true;
+    const stop = el.querySelector('.dl-cancel');
+    if (cancel) { stop.classList.remove('hidden'); stop.onclick = () => { stop.disabled = true; cancel(); }; }
+  }
+  const rowEl = (id) => document.querySelector('.lm[data-model="' + CSS.escape(id) + '"]');
+
+  /* writing models, through Ollama */
+  async function writeTab(body) {
+    const st = await api.models.ollamaStatus();
+    const installed = new Map(st.models.map((m) => [m.name.replace(/:latest$/, ''), m]));
+    const has = (id) => installed.has(id.replace(/:latest$/, ''));
+    const usingOther = !/:11434\b/.test(S.localBase);
+    if (!st.running) {
+      body.append(h('div.warn', usingOther
+        ? 'Cocoon Notes is set to use ' + S.localBase + '. Downloads here need Ollama. In LM Studio, download a model in its Discover tab and type its name under Model above.'
+        : ['Downloads need Ollama, a free app that runs these models. ', h('a', { href: 'https://ollama.com/download', target: '_blank' }, 'Install Ollama'), ', open it, then ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); refreshModels(); } }, 'check again'), '.']));
+    } else {
+      body.append(h('p.hint.lib-note', 'Ollama is running' + (installed.size ? ' with ' + installed.size + ' model' + (installed.size === 1 ? '' : 's') + '.' : '. No models downloaded yet.') +
+        (S.platform === 'win32' ? ' On Windows, speed depends on your graphics card’s memory as well as RAM.' : '')));
+    }
+    const F = {
+      all: ['All', () => true],
+      fits: ['Fits this computer', (m) => fitFor(m.gb, mem) !== 'big'],
+      vision: ['Reads screenshots', (m) => m.vision],
+      long: ['Long meetings', (m) => m.ctx >= 256],
+      fast: ['Fastest', (m) => m.fast || m.gb <= 3.5],
+    };
+    body.append(chips(F));
+    const test = (F[libFilter] || F.all)[1];
+    for (const [tier, title] of Object.entries(TIERS.write)) {
+      const list = WRITE_MODELS.filter((m) => m.tier === tier && test(m));
+      if (!list.length) continue;
+      body.append(h('h3.tier', title));
+      for (const m of list) {
+        const inUse = S.write === 'local' && S.localModel === m.id;
+        body.append(row(m.id, [
+          h('div.lm-title', h('b', m.name), h('span.maker', m.maker + ' · ' + m.id)),
+          h('div.lm-tags', h('span.tag', fmtGb(m.gb)), fitTag(m.gb), m.id === recW.id ? h('span.tag.green', 'Suggested') : null,
+            m.vision ? h('span.tag.violet', 'Reads screenshots') : null, m.ctx >= 256 ? h('span.tag', m.ctx >= 1000 ? 'Reads 1M tokens' : 'Long meetings') : null, m.fast ? h('span.tag', 'Fast') : null),
+          h('p.good', m.good), h('p.who', h('b', 'Suits: '), m.who)],
+          writeActions(m.id, m.name, m.gb, has(m.id), inUse, st.running)));
+      }
+    }
+    const known = new Set(WRITE_MODELS.map((m) => m.id.replace(/:latest$/, '')));
+    const others = [...installed.values()].filter((m) => !known.has(m.name.replace(/:latest$/, '')));
+    if (others.length) {
+      body.append(h('h3.tier', 'Also on this computer'));
+      for (const o of others) {
+        const id = o.name.replace(/:latest$/, ''), gb = (o.size || 0) / GB;
+        const inUse = S.write === 'local' && S.localModel.replace(/:latest$/, '') === id;
+        body.append(row(id, [h('div.lm-title', h('b', id)), h('div.lm-tags', h('span.tag', fmtGb(gb)), fitTag(gb))], writeActions(id, id, gb, true, inUse, true)));
+      }
+    }
+    const input = h('input', { type: 'text', placeholder: 'e.g. deepseek-r1:8b or hf.co/user/model-GGUF', onkeydown: (e) => { if (e.key === 'Enter') go2(); } });
+    const any = h('div.lm.anybox',
+      h('div.lm-main', h('b', 'Want a model that isn’t listed?'),
+        h('p.hint', ['Type any name from ', h('a', { href: 'https://ollama.com/library', target: '_blank' }, 'ollama.com/library'), ', or a GGUF model on Hugging Face. Any chat model can write notes.'])),
+      h('div.lm-act', input, h('button.btn.sm', { disabled: !st.running, onclick: go2 }, 'Download')),
+      h('div.lm-dl.hidden', h('div.progress', h('i')), h('span.dl-status', 'Starting…'), h('button.btn.ghost.sm.dl-cancel.hidden', 'Stop')));
+    body.append(any);
+    function go2() { const id = input.value.trim(); if (!id) return; any.dataset.model = id; pullWrite(id, id, 0); }
+  }
+  function writeActions(id, name, gb, have, inUse, running) {
+    const remove = () => h('button.btn.ghost.sm', { onclick: async () => {
+      if (!confirm('Remove ' + name + ' from this computer? It frees ' + fmtGb(gb) + '. You can download it again later.')) return;
+      const r = await api.models.ollamaDelete(id);
+      if (r.ok) { toast(name + ' removed'); refreshModels(); } else toast(r.message, true);
+    } }, 'Remove');
+    if (inUse) return [h('span.tag.green', 'In use'), remove()];
+    if (have) return [h('button.btn.sm', { onclick: async () => { await save({ write: 'local', localModel: id }); toast(name + ' now writes your notes'); refreshModels(); } }, 'Use'), remove()];
+    return [h('button.btn.sm', { disabled: !running, title: running ? '' : 'Install and open Ollama first', onclick: () => pullWrite(id, name, gb) }, gb ? 'Download ' + fmtGb(gb) : 'Download')];
+  }
+  async function pullWrite(id, name, gb) {
+    if (gb && (!enoughDisk(gb, name) || !bigOk(gb, name))) return;
+    startDl(rowEl(id), () => api.models.ollamaCancel(id));
+    const r = await api.models.ollamaPull(id);
+    if (r.ok) {
+      if (S.write === 'local') await save({ localModel: id });
+      toast(S.write === 'local' ? name + ' is ready and now writes your notes' : name + ' is ready. Press Use to write notes with it.');
+    } else toast(r.message, !r.cancelled);
+    refreshModels();
+  }
+
+  /* hearing models, run inside the app */
+  function hearTab(body) {
+    const have = new Set(S.whisperDownloaded || []);
+    body.append(h('p.hint.lib-note', 'These run inside Cocoon Notes, on your graphics chip when there is one: no extra app needed. The same model hears your meetings and your dictation.'));
+    const F = {
+      all: ['All', () => true],
+      en: ['English', (m) => m.langs !== 'ta'],
+      ta: ['Tamil', (m) => m.langs !== 'en'],
+      dict: ['Quick dictation', (m) => m.gb <= 0.45],
+    };
+    body.append(chips(F));
+    const test = (F[libFilter] || F.all)[1];
+    for (const [tier, title] of Object.entries(TIERS.hear)) {
+      const list = HEAR_MODELS.filter((m) => m.tier === tier && test(m));
+      if (!list.length) continue;
+      body.append(h('h3.tier', title));
+      for (const m of list) {
+        const got = have.has(m.id);
+        const inUse = got && S.hear === 'local' && S.whisperModel === m.id;
+        const clash = inUse && ((m.langs === 'en' && S.lang !== 'en') || (m.langs === 'ta' && S.lang !== 'ta'));
+        body.append(row(m.id, [
+          h('div.lm-title', h('b', m.name), h('span.maker', m.maker)),
+          h('div.lm-tags', h('span.tag', fmtGb(m.gb)), h('span.tag' + (m.langs === 'multi' ? '' : '.violet'), LANG_TAG[m.langs]), fitTag(m.gb), m.id === recH.id ? h('span.tag.green', 'Suggested') : null),
+          h('p.good', m.good), h('p.who', h('b', 'Suits: '), m.who), m.note ? h('p.note', m.note) : null,
+          clash ? h('div.warn', 'Your meetings are set to ' + (LANGS[S.lang] || S.lang) + ', but this model only hears ' + (m.langs === 'en' ? 'English' : 'Tamil') + '. Change the language in Settings or pick another model.') : null],
+          hearActions(m, got, inUse)));
+      }
+    }
+  }
+  function hearActions(m, got, inUse) {
+    const remove = () => h('button.btn.ghost.sm', { onclick: async () => {
+      if (!confirm('Remove ' + m.name + ' from this computer? It frees about ' + fmtGb(m.gb) + '.')) return;
+      await api.models.whisperRemove(m.id);
+      S = await api.settings.get();
+      toast(m.name + ' removed');
+      refreshModels();
+    } }, 'Remove');
+    if (inUse) return [h('span.tag.green', 'In use'), remove()];
+    if (got) return [h('button.btn.sm', { onclick: async () => { await save({ hear: 'local', whisperModel: m.id }); toast(m.name + ' now hears your meetings'); refreshModels(); } }, 'Use'), remove()];
+    return [h('button.btn.sm', { onclick: () => pullHear(m) }, 'Download ' + fmtGb(m.gb))];
+  }
+  async function pullHear(m) {
+    if (!enoughDisk(m.gb, m.name)) return;
+    startDl(rowEl(m.id), null);
+    const r = await api.models.whisperDownload(m.id);
+    S = await api.settings.get();
+    if (r.ok) {
+      if (S.hear === 'local') await save({ whisperModel: m.id });
+      toast(S.hear === 'local' ? m.name + ' is ready and now hears your meetings' : m.name + ' is ready. Press Use to hear with it.');
+    } else toast(r.message || 'Download failed', true);
+    refreshModels();
+  }
+}
+
+/* Download progress for both kinds. Ollama reports one layer at a time; the
+   speech engine reports one file at a time, so we add the files up. */
+const dlFiles = new Map();
 api.models.onProgress((p) => {
-  const row = document.querySelector('.model-row[data-model="' + CSS.escape(p.model) + '"]');
-  if (!row) return;
-  const bar = row.querySelector('.progress');
-  bar && bar.classList.remove('hidden');
-  const pct = p.total ? Math.round((p.loaded / p.total) * 100) : p.progress ? Math.round(p.progress) : 0;
-  if (bar) bar.firstChild.style.width = pct + '%';
-  const st = row.querySelector('.hint + .hint, .hint:last-child');
-  if (p.status === 'error') toast(p.error || 'Download failed', true);
+  const row = document.querySelector('.lm[data-model="' + CSS.escape(p.model) + '"]');
+  const dl = row && row.querySelector('.lm-dl');
+  if (!dl) return;
+  dl.classList.remove('hidden');
+  let loaded = p.loaded || 0, total = p.total || 0;
+  if (p.kind === 'whisper' && p.file) {
+    const files = dlFiles.get(p.model) || {};
+    files[p.file] = [p.status === 'done' ? (files[p.file] || [0, 0])[1] : loaded, total || (files[p.file] || [0, 0])[1]];
+    dlFiles.set(p.model, files);
+    loaded = 0; total = 0;
+    for (const [a, b] of Object.values(files)) { loaded += a; total += b; }
+  }
+  if (p.done) dlFiles.delete(p.model);
+  const pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+  dl.querySelector('.progress > i').style.width = (p.done && p.status !== 'error' && p.status !== 'cancelled' ? 100 : pct) + '%';
+  dl.querySelector('.dl-status').textContent =
+    p.status === 'error' ? (p.error || 'Download failed') :
+    p.status === 'cancelled' ? 'Stopped' :
+    p.done ? 'Ready' :
+    total > 5e6 ? 'Downloading ' + pct + '% · ' + fmtGb(loaded / GB) + ' of ' + fmtGb(total / GB) :
+    total ? 'Finishing…' :
+    /verif|writing|success/i.test(p.status || '') ? 'Checking the download…' : 'Starting…';
 });
 
 /* ── Settings ── */

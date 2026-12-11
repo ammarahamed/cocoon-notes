@@ -12,6 +12,7 @@ import { app, BrowserWindow, ipcMain, protocol, net, session, desktopCapturer, s
   Tray, Menu, nativeImage, Notification, systemPreferences, globalShortcut } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getSettings, setSettings, setKey, keyStatus } from './store.js';
 import * as engines from './engines.js';
@@ -71,8 +72,12 @@ function registerProtocol() {
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
     if (u.host === 'meetings') return serve(getSettings().meetingsDir, rel);
     if (u.host === 'ui') {
-      /* The engine page needs cross-origin isolation for multi-threaded wasm. */
-      const iso = /engine\.html$/.test(rel) ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } : {};
+      /* The engine page needs cross-origin isolation for multi-threaded wasm,
+         and so do the runtime files it starts its worker threads from: a
+         worker served without these headers is blocked, and the thread pool
+         then waits for it forever. */
+      const iso = /(^|\/)engine\.html$|^vendor\//.test(rel)
+        ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' } : {};
       return serve(SRC, rel, iso);
     }
     return new Response('Not found', { status: 404 });
@@ -531,9 +536,31 @@ ipcMain.handle('ollama:status', async () => {
     return { running: true, models: (data.models || []).map((m) => ({ name: m.name, size: m.size })) };
   } catch { return { running: false, models: [] }; }
 });
-ipcMain.handle('ollama:pull', async (_, model) => {
+/* What the Models screen needs to say which models fit: memory, free disk
+   space where models are kept, and the chip. */
+ipcMain.handle('sys:info', () => {
+  let freeDisk = 0;
+  try { const st = fs.statfsSync(app.getPath('userData')); freeDisk = st.bavail * st.bsize; } catch { /* unknown */ }
+  const cpu = (os.cpus()[0] || {}).model || '';
+  return { totalMem: os.totalmem(), freeDisk, arch: process.arch, platform: process.platform, cpu, appleSilicon: isMac && process.arch === 'arm64' };
+});
+const pulls = new Map();   // model -> AbortController, so a long download can be cancelled
+ipcMain.handle('ollama:cancel', (_, model) => { const c = pulls.get(model); if (c) c.abort(); return !!c; });
+ipcMain.handle('ollama:delete', async (_, model) => {
   try {
-    const res = await fetch(OLLAMA() + '/api/pull', { method: 'POST', body: JSON.stringify({ model, stream: true }) });
+    const r = await fetch(OLLAMA() + '/api/delete', { method: 'DELETE', body: JSON.stringify({ model }), signal: AbortSignal.timeout(15000) });
+    if (!r.ok && r.status !== 404) throw new Error('Ollama said ' + r.status);
+    return { ok: true };
+  } catch (e) { return { ok: false, message: /fetch failed|ECONNREFUSED/i.test(e.message) ? 'Ollama is not running.' : e.message }; }
+});
+ipcMain.handle('ollama:pull', async (_, model) => {
+  model = String(model || '').trim();
+  if (!/^[\w.\-/:]+$/.test(model)) return { ok: false, message: 'That doesn’t look like a model name. Try something like qwen3.5:9b.' };
+  if (pulls.has(model)) return { ok: false, message: 'Already downloading.' };
+  const ctl = new AbortController();
+  pulls.set(model, ctl);
+  try {
+    const res = await fetch(OLLAMA() + '/api/pull', { method: 'POST', body: JSON.stringify({ model, stream: true }), signal: ctl.signal });
     if (!res.ok || !res.body) throw new Error('Ollama said ' + res.status);
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -557,9 +584,11 @@ ipcMain.handle('ollama:pull', async (_, model) => {
     broadcast('models:progress', { kind: 'ollama', model, status: 'success', done: true });
     return { ok: true };
   } catch (e) {
-    broadcast('models:progress', { kind: 'ollama', model, status: 'error', error: e.message, done: true });
-    return { ok: false, message: /fetch failed|ECONNREFUSED/i.test(e.message) ? 'Ollama is not running. Install it from ollama.com and open it.' : e.message };
-  }
+    const cancelled = ctl.signal.aborted;
+    broadcast('models:progress', { kind: 'ollama', model, status: cancelled ? 'cancelled' : 'error', error: cancelled ? '' : e.message, done: true });
+    if (cancelled) return { ok: false, cancelled: true, message: 'Download stopped. Ollama keeps what it fetched, so it resumes next time.' };
+    return { ok: false, message: /fetch failed|ECONNREFUSED/i.test(e.message) ? 'Ollama is not running. Install it from ollama.com and open it.' : /file does not exist|not found/i.test(e.message) ? 'Ollama has no model called “' + model + '”. Check the name on ollama.com/library.' : e.message };
+  } finally { pulls.delete(model); }
 });
 ipcMain.handle('whisper:download', async (_, model) => {
   try {

@@ -2,6 +2,7 @@
  * machine has it, otherwise WebAssembly. Models download once from Hugging
  * Face and are kept in this app's cache; after that it works offline. */
 import { pipeline, env } from '../vendor/transformers.min.js';
+import { hearModel } from '../shared/local-models.js';
 
 const api = window.cocoon;
 env.allowLocalModels = false;
@@ -27,9 +28,14 @@ async function load(model) {
     }
   };
   const make = (device, dtype) => pipeline('automatic-speech-recognition', model, { device, dtype, progress_callback: progress });
+  /* Most models ship every precision; a few community ones ship only some,
+     so the catalog can say which files to fetch on each device. */
+  const d = (hearModel(model) || {}).dtype || {};
+  const gpuType = d.webgpu || { encoder_model: 'fp16', decoder_model_merged: 'q4' };
+  const cpuType = d.wasm || 'q8';
   const p = (webgpu
-    ? make('webgpu', { encoder_model: 'fp16', decoder_model_merged: 'q4' }).catch(() => make('wasm', 'q8'))
-    : make('wasm', 'q8'));
+    ? make('webgpu', gpuType).catch(() => make('wasm', cpuType))
+    : make('wasm', cpuType));
   loaded.set(model, p);
   try { return await p; } catch (e) { loaded.delete(model); throw e; }
 }
@@ -57,8 +63,13 @@ function decodeWav(bytes) {
 async function hear({ model, wav, lang }) {
   const asr = await load(model);
   const audio = decodeWav(wav);
-  const opts = { chunk_length_s: 30, stride_length_s: 5, task: 'transcribe' };
-  if (!/\.en$/.test(model) && LANG[lang]) opts.language = LANG[lang];
+  const info = hearModel(model) || {};
+  /* Moonshine reads a clip whole and takes no language; Whisper models work
+     in 30-second windows and accept a language unless they are English-only. */
+  /* transformers.js gives Moonshine 6 tokens per whole second, which cuts
+     the last words off short clips; allow 8 a second plus a margin. */
+  const opts = info.noLang ? { max_new_tokens: Math.ceil((audio.length / 16000) * 8) + 8 } : { chunk_length_s: 30, stride_length_s: 5, task: 'transcribe' };
+  if (!info.noLang && info.langs !== 'en' && !/\.en$/.test(model) && LANG[lang]) opts.language = LANG[lang];
   const out = await asr(audio, opts);
   return String((out && out.text) || '').trim();
 }
