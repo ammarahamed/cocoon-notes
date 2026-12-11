@@ -12,6 +12,9 @@
   --ink: #0a0a0a; --white: #fff; --paper: #f8f8f6; --line: #e8e8e4; --line-2: #d9d9d3;
   --mute: #666; --mute-2: #8a8a85; --amber: #e6a700; --amber-soft: #fff6dc; --red: #e5484d; --red-soft: #fdecec;
   --violet: #7c5cff; --violet-soft: #f1edff;
+  --green-line: #bdf2d1; --green-ink: #0d7a37; --on-green: #0a0a0a;
+  --amber-line: #f4e0a3; --amber-ink: #7a5a00; --red-line: #f6c5c6; --red-ink: #a11d22; --violet-line: #dcd3ff; --violet-ink: #4b33c2;
+  --soft-ink: #333; --thumb: #d6d6d0;
   --font: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', 'Iskoola Pota', 'Noto Sans Tamil', 'Latha', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --r: 12px; --r-sm: 8px;
@@ -34,7 +37,7 @@ a { color: inherit; }
 .btn:active { transform: translateY(1px); }
 .btn.primary { background: var(--ink); color: var(--white); }
 .btn.primary:hover { background: #262626; }
-.btn.green { background: var(--green); border-color: var(--green); color: var(--ink); }
+.btn.green { background: var(--green); border-color: var(--green); color: var(--on-green); }
 .btn.green:hover { background: var(--green-dark); border-color: var(--green-dark); }
 .btn.danger { border-color: var(--red); color: var(--red); }
 .btn.ghost { border-color: transparent; background: transparent; }
@@ -53,10 +56,10 @@ label.field { display: block; margin-bottom: 12px; }
 label.field > span { display: block; font-size: 12px; font-weight: 600; color: var(--mute); margin-bottom: 5px; letter-spacing: .01em; }
 .hint { color: var(--mute); font-size: 12.5px; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--paper); border: 1px solid var(--line); color: var(--mute); }
-.tag.green { background: var(--green-soft); border-color: #bdf2d1; color: #0d7a37; }
-.tag.amber { background: var(--amber-soft); border-color: #f4e0a3; color: #7a5a00; }
-.tag.red { background: var(--red-soft); border-color: #f6c5c6; color: #a11d22; }
-.tag.violet { background: var(--violet-soft); border-color: #dcd3ff; color: #4b33c2; }
+.tag.green { background: var(--green-soft); border-color: var(--green-line); color: var(--green-ink); }
+.tag.amber { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-ink); }
+.tag.red { background: var(--red-soft); border-color: var(--red-line); color: var(--red-ink); }
+.tag.violet { background: var(--violet-soft); border-color: var(--violet-line); color: var(--violet-ink); }
 .card { border: 1.5px solid var(--line); border-radius: var(--r); background: var(--white); padding: 16px; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--green-dark); }
 .row { display: flex; align-items: center; gap: 8px; }
@@ -77,14 +80,14 @@ label.field > span { display: block; font-size: 12px; font-weight: 600; color: v
 .notes p { margin: 6px 0; }
 .notes ul, .notes ol { margin: 6px 0 6px 20px; }
 .notes li { margin: 2px 0; }
-.notes blockquote { border-left: 3px solid var(--green); padding: 2px 10px; color: #333; margin: 8px 0; background: var(--paper); border-radius: 0 6px 6px 0; }
+.notes blockquote { border-left: 3px solid var(--green); padding: 2px 10px; color: var(--soft-ink); margin: 8px 0; background: var(--paper); border-radius: 0 6px 6px 0; }
 .notes table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 13px; }
 .notes th, .notes td { border: 1px solid var(--line-2); padding: 5px 8px; text-align: left; vertical-align: top; }
 .notes th { background: var(--paper); font-weight: 600; }
 .notes code { font-family: var(--mono); font-size: 12px; background: var(--paper); padding: 1px 4px; border-radius: 4px; }
 .notes input[type=checkbox] { margin-right: 6px; }
 
-.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 9px 14px; border-radius: 999px;
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: var(--white); padding: 9px 14px; border-radius: 999px;
   font-size: 13px; font-weight: 500; z-index: 99; box-shadow: 0 6px 24px rgba(0,0,0,.18); max-width: 90vw; }
 .toast.err { background: var(--red); }
 .spin { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; display: inline-block; }
@@ -92,5 +95,24 @@ label.field > span { display: block; font-size: 12px; font-weight: 600; color: v
 .progress { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; }
 .progress > i { display: block; height: 100%; background: var(--green); width: 0; transition: width .2s; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-thumb { background: #d6d6d0; border-radius: 9px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 9px; border: 2px solid transparent; background-clip: padding-box; }
 kbd { white-space: nowrap; }
+
+/* Your own name and logo at the top of a window (Settings › Appearance). */
+.brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 700; letter-spacing: -0.02em; font-size: 16px; white-space: nowrap; }
+.brand-logo { height: 22px; max-width: 120px; object-fit: contain; flex: none; }
+.brand-name { overflow: hidden; text-overflow: ellipsis; }
+
+/* Dark */
+:root { color-scheme: light; }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --ink: #f1f1ec; --white: #151515; --paper: #1c1c1b; --line: #2c2c2a; --line-2: #3d3d3a;
+  --mute: #a6a6a0; --mute-2: #868680; --soft-ink: #d0d0ca; --thumb: #3d3d3a;
+  --amber-soft: #2f2711; --amber-line: #57461a; --amber-ink: #f0c75e;
+  --red-soft: #3b1517; --red-line: #6b2629; --red-ink: #ff9a9d;
+  --violet-soft: #231e3d; --violet-line: #3f357a; --violet-ink: #b9a8ff;
+}
+:root[data-theme=dark] .btn.primary:hover { background: #d8d8d2; }
+:root[data-theme=dark] .toggle i::after { background: #f1f1ec; }
+:root[data-theme=dark] img.shot, :root[data-theme=dark] .notes img { background: #fff; }

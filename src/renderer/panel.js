@@ -17,6 +17,7 @@
  * they said" in My notes), from the conversation, and from the AI. */
 import { Track, Chunker, wav, RATE } from './audio.js';
 import { Room, parsePeople } from './speakers.js';
+import { followLook, brandEl } from './look.js';
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
@@ -80,7 +81,6 @@ async function begin(meeting) {
   M = meeting;
   settings = await api.settings.get();
   $('title').value = M.title || '';
-  $('miniTitle').textContent = M.title || 'Taking notes';
   $('lang').value = M.lang || settings.lang;
   $('autoShots').checked = !!settings.autoShots;
   await fillTemplates(M.template || settings.template);
@@ -316,7 +316,6 @@ function tick() {
   if (!M || state === 'done') return;
   const e = elapsed();
   $('clock').textContent = fmt(e);
-  $('miniClock').textContent = fmt(e);
   if (state === 'live') {
     const now = Date.now();
     const me = tracks.me, them = tracks.them;
@@ -353,12 +352,12 @@ function alertBox(msg, action) {
 function setStatus() {
   const s = $('status');
   s.className = 'status' + (state === 'paused' ? ' paused' : state === 'done' || state === 'ending' ? ' done' : '');
-  document.querySelectorAll('.mini .status').forEach((x) => { x.className = s.className; });
   $('pauseBtn').textContent = state === 'paused' ? 'Resume' : 'Pause';
   $('pauseBtn').disabled = state === 'done' || state === 'ending';
   $('stopBtn').classList.toggle('hidden', state === 'done');
   $('pauseBtn').classList.toggle('hidden', state === 'done');
   $('foot').classList.toggle('hidden', state === 'done');
+  dockPush();
 }
 
 /* ── controls ── */
@@ -381,12 +380,11 @@ $('closeBtn').addEventListener('click', () => {
   else api.panel.close();
 });
 $('homeBtn').addEventListener('click', () => api.panel.openHome(M ? { view: 'meeting', id: M.id } : null));
-$('collapseBtn').addEventListener('click', () => { document.body.classList.add('collapsed'); api.panel.collapse(true); });
-$('expandBtn').addEventListener('click', () => { document.body.classList.remove('collapsed'); api.panel.collapse(false); });
+$('collapseBtn').addEventListener('click', () => api.panel.collapse(true));
 $('title').addEventListener('change', () => {
   if (!M) return;
   M.title = $('title').value.trim();
-  $('miniTitle').textContent = M.title || 'Taking notes';
+  dockPush();
   api.meeting.update({ id: M.id, patch: { title: M.title } });
 });
 $('lang').addEventListener('change', () => M && api.meeting.update({ id: M.id, patch: { lang: $('lang').value } }));
@@ -601,6 +599,7 @@ function paint(line) {
 let voicesTimer = null;
 function relabel() {
   for (const l of lines) if (l.voice) paint(l);
+  dockPush();
   clearTimeout(voicesTimer);
   voicesTimer = setTimeout(showVoices, 250);
 }
@@ -628,6 +627,7 @@ function heard(line) {
   askAboutNewVoice();
   clearTimeout(voicesTimer);
   voicesTimer = setTimeout(showVoices, 400);
+  dockPush();
 }
 
 /* ── the bar under the transcript: one question or notice at a time ── */
@@ -652,6 +652,7 @@ function nextBar() {
   }
   el.innerHTML = '';
   el.className = 'whobar' + (barNow ? (barNow.kind === 'done' ? ' done' : '') : ' hidden');
+  dockPush();
   if (!barNow) return;
   const b = barNow, label = room.label(b.voice);
   const close = h('button.x', { title: 'Close', onclick: () => { asked.add(room.resolve(b.voice)); nextBar(); } }, '✕');
@@ -874,9 +875,63 @@ function showVoices() {
   }
 }
 
+/* ── the minimised pill ──
+   The panel hides and a pill at the edge of the screen keeps the meeting in
+   view (dock.js). The panel keeps doing the work and tells the pill what to
+   show: the latest lines, the sound, and the question about a voice, if any.
+   The pill's buttons come back here and do what the panel's own buttons do. */
+let docked = false, dockTimer = null, levelTimer = null;
+function dockState() {
+  const recent = lines.filter(said).slice(-3);
+  const last = recent[recent.length - 1];
+  const b = barNow, v = b && room.get(b.voice);
+  let prompt = null;
+  if (b && v) {
+    prompt = { kind: b.kind, voice: room.resolve(b.voice), label: room.label(b.voice), name: b.name || '', was: b.was || '', why: b.why || '' };
+    if (b.kind === 'who') { prompt.quote = v.last ? v.last.slice(0, 90) + (v.last.length > 90 ? '…' : '') : ''; prompt.choices = nameChoices(b.voice).slice(0, 6); }
+  }
+  return {
+    title: (M && M.title) || $('title').value.trim() || '', state, elapsed: elapsed(), at: Date.now(),
+    lines: recent.map((l) => ({ who: whoOf(l), c: l.voice && !['Me', 'Them', 'Room'].includes(whoOf(l)) ? colour(l.voice) : '', text: l.text.length > 160 ? l.text.slice(0, 160) + '…' : l.text, now: l === last && elapsed() - l.t < 25 })),
+    prompt,
+  };
+}
+function dockPush() {
+  if (!docked) return;
+  clearTimeout(dockTimer);
+  dockTimer = setTimeout(() => api.dock.state(dockState()), 60);
+}
+function setDocked(on) {
+  docked = !!on;
+  clearInterval(levelTimer);
+  if (!docked) return;
+  dockPush();
+  levelTimer = setInterval(() => api.dock.level({ me: state === 'live' && tracks.me ? tracks.me.level : 0, them: state === 'live' && tracks.them ? tracks.them.level : 0 }), 110);
+}
+api.dock.onOn((on) => setDocked(on));
+api.dock.onAct((a) => {
+  const v = a.voice && room.get(a.voice);
+  if (a.kind === 'name' && v && a.name) { setName(a.voice, a.name, 'user'); nextBar(); }
+  else if (a.kind === 'yes' && v) { setName(a.voice, a.name, 'user', 'confirmed by you'); nextBar(); }
+  else if (a.kind === 'no' && v) { (v.no = v.no || new Set()).add(String(a.name).toLowerCase()); nextBar(); }
+  else if (a.kind === 'undo' && v) { undoName(a.voice, a.name); nextBar(); }
+  else if (a.kind === 'skip') { if (a.voice) asked.add(room.resolve(a.voice)); nextBar(); }
+  else if (a.kind === 'pause') $('pauseBtn').click();
+  else if (a.kind === 'stop' && (state === 'live' || state === 'paused')) $('modal').classList.remove('hidden');
+  dockPush();
+});
+
+/* Your own name and logo at the top, or Cocoon's wordmark. */
+function showBrand(look) { const b = $('brand'); b.innerHTML = ''; b.append(brandEl(look)); }
+
 /* ── boot ── */
 api.meeting.onBegin((m) => begin(m));
 (async () => {
+  const s = await api.settings.get();
+  followLook(api, s.look);
+  showBrand(s.look);
+  api.settings.onChange((x) => showBrand(x.look));
+  setDocked(await api.dock.status());
   const cur = await api.meeting.current();
   if (cur) begin(cur);
 })();
@@ -892,4 +947,5 @@ window.__notes = {
   speakers: () => ({ mode: room.mode, voiceOn, voiceReady, voiceBroken, people: room.people, voices: room.summary(), bar: barNow && { kind: barNow.kind, text: $('whoBar').textContent } }),
   nameLine: (i, name) => { const l = lines.filter(said)[i]; if (l) setName(l.voice, name, 'user'); return l && whoOf(l); },
   ai: () => aiPass(true),
+  dock: () => dockState(),
 };

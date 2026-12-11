@@ -1,6 +1,7 @@
 /* The dictation overlay: listens while the key is held (or hands-free),
    then sends the clip to the main process, which types the result. */
 import { Track, Voice, join, wav, splitLong } from './audio.js';
+import { followLook } from './look.js';
 
 const $ = (id) => document.getElementById(id);
 const pill = $('pill'), label = $('label'), bars = [...$('bars').children];
@@ -71,3 +72,6 @@ window.cocoon.dict.onStop(() => stop());
 window.cocoon.dict.onCancel(() => cancel());
 window.cocoon.dict.onHandsFree(() => { if (state === 'recording') show('Listening', 'hands-free · tap to finish'); });
 $('x').addEventListener('click', () => { cancel(); window.cocoon.dict.cancelled(); });
+
+/* Your colour from Settings › Appearance for the sound bars. */
+window.cocoon.settings.get().then((s) => followLook(window.cocoon, s.look, { zoom: false }));

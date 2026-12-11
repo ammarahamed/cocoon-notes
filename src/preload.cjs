@@ -25,6 +25,15 @@ contextBridge.exposeInMainWorld('cocoon', {
   },
   meetings: { list: invoke('meetings:list'), openFolder: invoke('meetings:openFolder'), chooseFolder: invoke('meetings:chooseFolder'), onChange: on('meetings:changed') },
   panel: { collapse: invoke('panel:collapse'), close: invoke('panel:close'), openHome: invoke('panel:openHome'), onConfirmClose: on('panel:confirm-close') },
+  dock: {
+    // used by the panel
+    status: invoke('dock:status'), state: (d) => ipcRenderer.send('dock:state', d), level: (d) => ipcRenderer.send('dock:level', d),
+    onOn: on('dock:on'), onAct: on('dock:act'),
+    // used by the pill
+    onState: on('dock:state'), onLevel: on('dock:level'), onHover: on('dock:hover'),
+    act: (a) => ipcRenderer.send('dock:act', a), size: invoke('dock:size'), drag: (d) => ipcRenderer.send('dock:drag', d),
+  },
+  look: { logo: invoke('look:logo'), logoClear: invoke('look:logoClear') },
   dict: {
     audio: invoke('dict:audio'), cancelled: () => ipcRenderer.send('dict:cancelled'),
     onStart: on('dict:start'), onStop: on('dict:stop'), onCancel: on('dict:cancel'), onHandsFree: on('dict:handsfree'), onHistory: on('dict:history'),

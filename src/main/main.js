@@ -6,6 +6,7 @@
  *           notes, screenshots, questions. No bot joins the meeting: it hears
  *           your microphone and the computer's own sound.
  *   pill    the small dictation overlay at the bottom of the screen
+ *   dock    the small pill a meeting shrinks to at the edge of the screen
  *   engine  hidden; runs Whisper on this computer when a local model is used
  */
 import { app, BrowserWindow, ipcMain, protocol, net, session, desktopCapturer, screen, shell, dialog,
@@ -44,7 +45,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.setName('Cocoon Notes');
 
 /* ── state ── */
-const win = { home: null, panel: null, pill: null, engine: null };
+const win = { home: null, panel: null, pill: null, dock: null, engine: null };
 let tray = null;
 let meeting = null;            // { id, started, lang, template, title }
 let dictation = { mode: 'dictate', selected: '', app: '', startedAt: 0 };
@@ -53,7 +54,7 @@ let quitting = false;
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 
 function serve(rootDir, rel, extraHeaders = {}) {
   const file = path.resolve(rootDir, '.' + path.sep + rel);
@@ -66,11 +67,13 @@ function serve(rootDir, rel, extraHeaders = {}) {
 
 function registerProtocol() {
   /* app://ui/…        the app's own files (src/)
-     app://meetings/…  screenshots in the user's meetings folder */
+     app://meetings/…  screenshots in the user's meetings folder
+     app://brand/…     the user's own logo (Settings › Appearance) */
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
     if (u.host === 'meetings') return serve(getSettings().meetingsDir, rel);
+    if (u.host === 'brand') return serve(brandDir(), rel);
     if (u.host === 'ui') {
       /* The engine page needs cross-origin isolation for multi-threaded wasm,
          and so do the runtime files it starts its worker threads from: a
@@ -86,7 +89,8 @@ function registerProtocol() {
 const ui = (page) => 'app://ui/renderer/' + page;
 
 function send(w, channel, data) { if (w && !w.isDestroyed()) w.webContents.send(channel, data); }
-function broadcast(channel, data) { for (const w of [win.home, win.panel, win.pill]) send(w, channel, data); }
+function broadcast(channel, data) { for (const w of [win.home, win.panel, win.pill, win.dock]) send(w, channel, data); }
+const brandDir = () => path.join(app.getPath('userData'), 'brand');
 
 function baseWebPrefs(extra = {}) {
   return { preload: path.join(SRC, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, ...extra };
@@ -120,8 +124,8 @@ function panelBounds(collapsed) {
   return { x, y, width: w, height: h };
 }
 
-function createPanel() {
-  if (win.panel && !win.panel.isDestroyed()) { win.panel.show(); return win.panel; }
+function createPanel({ minimised = false } = {}) {
+  if (win.panel && !win.panel.isDestroyed()) { if (docked) setDocked(false); else win.panel.show(); return win.panel; }
   const s = getSettings();
   win.panel = new BrowserWindow({
     ...panelBounds(false), minWidth: 320, minHeight: 360, frame: false, show: false, title: 'Cocoon Notes · Meeting',
@@ -135,13 +139,94 @@ function createPanel() {
      screenshots). The other side never sees it. */
   win.panel.setContentProtection(!!s.hideFromShare);
   win.panel.loadURL(ui('panel.html'));
-  win.panel.once('ready-to-show', () => win.panel.showInactive());
+  win.panel.once('ready-to-show', () => (minimised ? setDocked(true) : win.panel.showInactive()));
   win.panel.on('close', (e) => {
     if (meeting && !quitting) { e.preventDefault(); send(win.panel, 'panel:confirm-close'); }
   });
-  win.panel.on('closed', () => { win.panel = null; });
+  win.panel.on('closed', () => { win.panel = null; if (docked) { docked = false; stopDockPoll(); if (win.dock) win.dock.hide(); } });
   return win.panel;
 }
+
+/* ── the minimised pill ──
+   During a meeting the panel can shrink to a small pill at the edge of the
+   screen. The panel keeps running, hidden: it holds the meeting. The pill
+   shows the sound, opens into a card when the mouse is over it or a new
+   voice needs a name, and brings the whole panel back when clicked. */
+let docked = false, dockHover = false, dockPoll = null, dockSize = null, dockArea = null, dockDrag = null, dockLast = null;
+const DOCK_PAD = 10;                       // room for the shadow around the pill
+const PILL_SIZE = { small: [34, 64], regular: [40, 76], large: [48, 92] };
+const pillSize = () => PILL_SIZE[(getSettings().dock || {}).size] || PILL_SIZE.regular;
+function dockBounds([w, h]) {
+  const s = getSettings();
+  const d = dockArea || screen.getPrimaryDisplay().workArea;
+  const W = w + DOCK_PAD * 2, H = h + DOCK_PAD * 2;
+  const x = s.panelSide === 'left' ? d.x + 2 : d.x + d.width - W - 2;
+  const f = Math.max(0, Math.min(1, Number((s.dock || {}).y ?? 0.38)));
+  let y = Math.round(d.y + (d.height - pillSize()[1]) * f) - DOCK_PAD;
+  y = Math.max(d.y - DOCK_PAD, Math.min(y, d.y + d.height - H + DOCK_PAD));
+  return { x, y, width: W, height: H };
+}
+function createDock() {
+  if (win.dock && !win.dock.isDestroyed()) return win.dock;
+  const s = getSettings();
+  win.dock = new BrowserWindow({
+    ...dockBounds(pillSize()), frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false,
+    resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
+    focusable: true, acceptFirstMouse: true, alwaysOnTop: true, title: 'Cocoon Notes · Pill',
+    webPreferences: baseWebPrefs({ backgroundThrottling: false, spellcheck: false }),
+  });
+  win.dock.setAlwaysOnTop(true, 'floating');
+  win.dock.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.dock.setContentProtection(!!s.hideFromShare);
+  win.dock.loadURL(ui('dock.html'));
+  win.dock.webContents.on('did-finish-load', () => { if (dockLast) send(win.dock, 'dock:state', dockLast); });
+  win.dock.on('closed', () => { win.dock = null; });
+  return win.dock;
+}
+function setDocked(on) {
+  if (!win.panel || win.panel.isDestroyed()) on = false;
+  if (on === docked) { if (on && win.dock) win.dock.showInactive(); return; }
+  docked = on;
+  if (on) {
+    dockArea = screen.getDisplayMatching(win.panel.getBounds()).workArea;
+    const d = createDock();
+    dockSize = pillSize();
+    d.setBounds(dockBounds(dockSize));
+    const show = () => { if (docked) { d.showInactive(); startDockPoll(); } };
+    d.webContents.isLoading() ? d.webContents.once('did-finish-load', show) : show();
+    win.panel.hide();
+  } else {
+    stopDockPoll();
+    dockHover = false;
+    if (win.dock && !win.dock.isDestroyed()) { send(win.dock, 'dock:hover', false); win.dock.hide(); }
+    if (win.panel && !win.panel.isDestroyed()) { win.panel.setBounds(panelBounds(false)); win.panel.show(); }
+  }
+  send(win.panel, 'dock:on', docked);
+}
+/* Hover is worked out here from the cursor position, so it works the same
+   whether or not the pill's window is the active one. A card that pops
+   open under a resting cursor is not a hover: the mouse has to be over the
+   pill itself, or move after the card changed size. */
+let dockMoved = false, dockCursor = null;
+function startDockPoll() {
+  stopDockPoll();
+  let inSince = 0, outSince = 0;
+  dockPoll = setInterval(() => {
+    if (!win.dock || win.dock.isDestroyed() || !win.dock.isVisible() || dockDrag) return;
+    const p = screen.getCursorScreenPoint(), b = win.dock.getBounds(), m = DOCK_PAD - 3;
+    if (dockCursor && (p.x !== dockCursor.x || p.y !== dockCursor.y)) dockMoved = true;
+    dockCursor = p;
+    const [pw, ph] = pillSize();
+    const railX = getSettings().panelSide === 'left' ? b.x + DOCK_PAD : b.x + b.width - DOCK_PAD - pw;
+    const onPill = p.x >= railX - 3 && p.x <= railX + pw + 3 && p.y >= b.y + m && p.y <= b.y + DOCK_PAD + ph + 3;
+    const within = p.x >= b.x + m && p.x <= b.x + b.width - m && p.y >= b.y + m && p.y <= b.y + b.height - m;
+    const inside = dockHover ? within : within && (onPill || dockMoved);
+    const now = Date.now();
+    if (inside) { outSince = 0; inSince = inSince || now; if (!dockHover && now - inSince >= 140) { dockHover = true; send(win.dock, 'dock:hover', true); } }
+    else { inSince = 0; outSince = outSince || now; if (dockHover && now - outSince >= 450) { dockHover = false; send(win.dock, 'dock:hover', false); } }
+  }, 90);
+}
+function stopDockPoll() { clearInterval(dockPoll); dockPoll = null; }
 
 function createPill() {
   if (win.pill && !win.pill.isDestroyed()) return win.pill;
@@ -240,8 +325,10 @@ async function startMeeting({ title, lang, template }) {
   }
   const m = lib.create({ title: title || '', lang: lang || s.lang, template: template || s.template });
   meeting = { id: m.id, started: Date.now(), lang: m.lang, template: m.template, title: m.title, shots: 0, autoShot: null };
-  createPanel();
+  const startMin = !!(s.dock && s.dock.startMin), existed = !!(win.panel && !win.panel.isDestroyed());
+  createPanel({ minimised: startMin });
   send(win.panel, 'meeting:begin', meeting);
+  if (startMin && existed) setDocked(true);
   broadcast('meeting:state', { active: true, id: meeting.id });
   if (s.autoShots) startAutoShots();
   updateTray();
@@ -432,6 +519,8 @@ ipcMain.handle('settings:set', (_, patch) => {
   const s = setSettings(patch);
   if (patch.dictation || patch.hotkeys) applyHotkeys();
   if ('hideFromShare' in patch && win.panel) win.panel.setContentProtection(!!s.hideFromShare);
+  if ('hideFromShare' in patch && win.dock) win.dock.setContentProtection(!!s.hideFromShare);
+  if (docked && win.dock && (patch.dock || 'panelSide' in patch)) { if (patch.dock && 'size' in patch.dock) dockSize = pillSize(); win.dock.setBounds(dockBounds(dockSize || pillSize())); }
   if ('panelPinned' in patch && win.panel) win.panel.setAlwaysOnTop(!!s.panelPinned, 'floating');
   if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin, openAsHidden: true });
   if ('autoShots' in patch && meeting) (s.autoShots ? startAutoShots() : stopAutoShots());
@@ -560,7 +649,63 @@ ipcMain.handle('meetings:chooseFolder', async () => {
 });
 
 /* ── IPC: panel window ── */
-ipcMain.handle('panel:collapse', (_, collapsed) => { if (win.panel) win.panel.setBounds(panelBounds(!!collapsed), true); return true; });
+ipcMain.handle('panel:collapse', (_, collapsed) => { setDocked(!!collapsed); return true; });
+
+/* ── IPC: the minimised pill ── */
+ipcMain.handle('dock:status', () => docked);
+ipcMain.on('dock:state', (_, data) => { dockLast = data; send(win.dock, 'dock:state', data); });
+ipcMain.on('dock:level', (_, data) => send(win.dock, 'dock:level', data));
+ipcMain.on('dock:act', (_, a) => {
+  if (!a || typeof a.kind !== 'string') return;
+  if (a.kind === 'open') return setDocked(false);
+  if (a.kind === 'stop') { setDocked(false); return send(win.panel, 'dock:act', a); }
+  send(win.panel, 'dock:act', a);
+});
+/* The pill asks for the size its content needs; it grows from the pill's
+   place on the edge, inwards. */
+ipcMain.handle('dock:size', (_, sz) => {
+  if (!docked || !win.dock || win.dock.isDestroyed() || !sz) return false;
+  const w = Math.max(24, Math.min(420, Math.round(sz.w))), h = Math.max(40, Math.min(560, Math.round(sz.h)));
+  const before = win.dock.getBounds(), next = dockBounds([w, h]);
+  dockSize = [w, h];
+  if (next.width !== before.width || next.height !== before.height || next.y !== before.y) dockMoved = false;
+  win.dock.setBounds(next);
+  return true;
+});
+/* Drag the pill up or down its edge; where it is left is remembered. */
+ipcMain.on('dock:drag', (_, d) => {
+  if (!docked || !win.dock || win.dock.isDestroyed() || !d) return;
+  const area = dockArea || screen.getPrimaryDisplay().workArea, ph = pillSize()[1];
+  if (d.phase === 'start') { dockDrag = { top: win.dock.getBounds().y + DOCK_PAD }; return; }
+  if (!dockDrag) return;
+  const top = Math.max(area.y, Math.min(dockDrag.top + Math.round(d.dy || 0), area.y + area.height - ph));
+  const f = Math.round(((top - area.y) / Math.max(1, area.height - ph)) * 1000) / 1000;
+  if (d.phase === 'end') { dockDrag = null; setSettings({ dock: { y: f } }); }
+  else { const b = win.dock.getBounds(); win.dock.setBounds({ ...b, y: top - DOCK_PAD }); }
+});
+
+/* ── IPC: your own logo (Settings › Appearance) ── */
+ipcMain.handle('look:logo', async () => {
+  const r = await dialog.showOpenDialog(win.home && !win.home.isDestroyed() ? win.home : undefined, {
+    title: 'Choose your logo', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  const src = r.filePaths[0], ext = path.extname(src).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg', '.svg', '.webp'].includes(ext)) return { ok: false, message: 'Choose a PNG, JPG, SVG or WebP image.' };
+  if (fs.statSync(src).size > 2 * 1024 * 1024) return { ok: false, message: 'That image is over 2 MB. Choose a smaller one.' };
+  fs.rmSync(brandDir(), { recursive: true, force: true });
+  fs.mkdirSync(brandDir(), { recursive: true });
+  fs.copyFileSync(src, path.join(brandDir(), 'logo' + ext));
+  const s = setSettings({ look: { logo: 'logo' + ext, logoV: Date.now() } });
+  broadcast('settings:changed', s);
+  return { ok: true };
+});
+ipcMain.handle('look:logoClear', () => {
+  fs.rmSync(brandDir(), { recursive: true, force: true });
+  const s = setSettings({ look: { logo: '', logoV: Date.now() }, dock: getSettings().dock.logo === 'mine' ? { logo: 'cocoon' } : {} });
+  broadcast('settings:changed', s);
+  return { ok: true };
+});
 ipcMain.handle('panel:close', () => { if (win.panel) { win.panel.destroy(); win.panel = null; } return true; });
 ipcMain.handle('panel:openHome', (_, view) => { createHome(); send(win.home, 'home:navigate', view); return true; });
 

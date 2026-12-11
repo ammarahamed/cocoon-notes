@@ -2,7 +2,7 @@
 
 AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. Works in English, Sinhala, Tamil, Singlish (Sinhala mixed with English) and Tanglish (Tamil mixed with English), including people switching language mid-sentence.
 
-Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT licence.
+Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT licence.
 
 ## What it does
 
@@ -14,6 +14,13 @@ Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT lice
 - Ask questions mid-meeting ("what did Ruwani agree to?") with answers cited to the minute.
 - The panel asks the system to leave it out of screen sharing and recordings. On newer Macs some apps can still capture it, so check once before an important call.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
+
+**A pill at the edge of the screen**
+- Press – in the panel and the meeting shrinks to a small pill: a logo and live sound bars. The panel keeps listening and transcribing while it is hidden.
+- Hover over the pill and it opens into a card with the time, the last few lines and buttons to pause, stop or open the notes.
+- When a new voice is heard, the pill pops open by itself and asks who it is, with the names from the meeting's people list. When a voice is named automatically, it says who and why, with Undo.
+- Click the pill to bring the full panel back. Drag it up or down to move it; it stays on the panel's side of the screen.
+- It can start minimised, hide the transcript lines from anyone near your screen, and skip either pop-up.
 
 **Who said what, on a call or around one laptop**
 - Each voice gets a fingerprint on the device, so the transcript tells people apart: everyone on the other side of a call, or everyone sitting around one microphone in a meeting room ("In the room" mode).
@@ -32,6 +39,11 @@ Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT lice
 - Ten built-in templates: general meeting, client or sales call, team meeting or stand-up, one-to-one, job interview, lecture or class, project kick-off, formal minutes, brainstorm or workshop, customer discovery.
 - Upload your own as a Word file, Markdown or text: the notes come out in exactly its headings, tables and checkboxes.
 - Copy as rich text, save as Word (.docx) or Markdown, or edit in place.
+
+**Your look**
+- Settings › Appearance: light, dark or match the computer; nine colours or any colour; five fonts, all with Sinhala and Tamil; three text sizes.
+- Put your own name and logo at the top of the app, so a team can roll it out under its own brand.
+- Settings › Minimised pill: show the Cocoon logo, your logo or just the sound bars; a dark, light or own-colour pill; three sizes.
 
 **Dictation, Wispr Flow-style**
 - Hold a key (Right Option on a Mac, Right Ctrl on Windows), talk, let go: clean text appears where your cursor is, in any app.
@@ -181,5 +193,7 @@ build/          App and tray icons
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The code is yours to use, change and share.
+
+Built by [Ammar Ahamed](https://ammarahamed.life) at [Cocoon](https://mycocoon.life).
 
 The Cocoon name, the "cocoon." wordmark and the Cocoon logo are trademarks of Cocoon and aren't covered by the MIT licence (see [TRADEMARKS.md](TRADEMARKS.md)). If you ship your own version, please give it your own name and icon.

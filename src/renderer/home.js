@@ -1,5 +1,6 @@
 /* The main window: meetings, dictation, templates, models, settings. */
 import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel } from '../shared/local-models.js';
+import { followLook, brandEl, cocoonMark, logoUrl, ACCENTS, THEMES, FONTS, SIZES, DEFAULT_LOOK, DEFAULT_DOCK, validColour } from './look.js';
 const api = window.cocoon;
 const content = document.getElementById('content');
 let S = null, K = null, view = 'meetings', templates = [];
@@ -93,7 +94,8 @@ api.home.onNavigate((arg) => {
   if (arg.message) toast(arg.message, true);
 });
 api.meetings.onChange(() => { if (view === 'meetings') go('meetings'); });
-api.settings.onChange((s) => { S = s; renderChip(); });
+api.settings.onChange((s) => { S = s; renderChip(); showBrand(); });
+function showBrand() { const t = document.querySelector('.side-top'); t.innerHTML = ''; t.append(brandEl(S.look)); }
 
 /* ── Meetings ── */
 async function meetings() {
@@ -687,6 +689,79 @@ async function settingsView(arg) {
       h('textarea', { rows: 2, value: S.consentText, onchange: (e) => save({ consentText: e.target.value }) })),
     h('p.hint', 'Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
 
+  /* The minimised pill */
+  const D = () => ({ ...DEFAULT_DOCK, ...(S.dock || {}) });
+  const L = () => ({ ...DEFAULT_LOOK, ...(S.look || {}) });
+  const pillPrev = h('div.pill-prev');
+  function drawPill() {
+    const d = D(), l = L();
+    pillPrev.innerHTML = '';
+    pillPrev.className = 'pill-prev ' + d.colour + ' ' + d.size;
+    const logo = h('div.pp-logo');
+    if (d.logo === 'mine' && l.logo) logo.append(h('img', { src: logoUrl(l), alt: '' }));
+    else if (d.logo !== 'none') logo.append(cocoonMark());
+    pillPrev.append(h('div.pp-card', h('div.pp-head', h('b', 'Weekly sales review'), h('span', h('i'), '12:48')),
+      h('div.pp-q', h('div.pp-eye', 'New voice'), h('div', h('b', 'Speaker 3'), ' is speaking. Who is it?'), h('div.pp-chips', h('span', 'Ruwani'), h('span', 'Alex'), h('span', 'Someone else')))),
+    h('div.pp-rail', logo, h('div.pp-bars', h('i'), h('i'), h('i'))));
+  }
+  const dsave = (patch) => save({ dock: patch }).then(drawPill);
+  const logoChoice = select(D().logo, { cocoon: 'Cocoon logo', mine: 'Your logo', none: 'Just the sound' }, (v) => {
+    if (v === 'mine' && !L().logo) { toast('Add your logo under Appearance first'); logoChoice.value = D().logo; return; }
+    dsave({ logo: v });
+  });
+  page.append(h('h2.section#pill', 'Minimised pill'), h('div.card.pill-card',
+    h('div.pill-top', h('div', h('p.hint', 'During a meeting, press – in the panel and it shrinks to a small pill at the edge of the screen. Hover over it to see what’s being said; a new voice pops up a card asking who it is; click it to open the panel again. It sits on the same side as the panel. Drag it up or down to move it.')), pillPrev),
+    setrow('Show on the pill', '', logoChoice),
+    setrow('Pill colour', '', select(D().colour, { dark: 'Dark', light: 'Light', accent: 'Your colour' }, (v) => dsave({ colour: v }))),
+    setrow('Pill size', '', select(D().size, SIZES, (v) => dsave({ size: v }))),
+    setrow('Open when the mouse is over it', 'Shows the time, the latest lines and quick buttons.', toggle(D().hover !== false, (v) => dsave({ hover: v }))),
+    setrow('Show what’s being said', 'Turn off if people near you can see your screen.', toggle(D().lines !== false, (v) => dsave({ lines: v }))),
+    setrow('Pop up when a new voice is heard', 'Asks who it is, with the names from the meeting’s people list.', toggle(D().newVoice !== false, (v) => dsave({ newVoice: v }))),
+    setrow('Pop up when a voice is named automatically', 'Says who, and why, with Undo.', toggle(D().named !== false, (v) => dsave({ named: v }))),
+    setrow('Start meetings minimised', 'The panel stays hidden until you click the pill.', toggle(!!D().startMin, (v) => dsave({ startMin: v })))));
+  drawPill();
+
+  /* Appearance */
+  const swatches = h('div.swatches');
+  const custom = h('input', { type: 'color', title: 'Pick any colour', value: validColour(L().accent) ? L().accent : DEFAULT_LOOK.accent,
+    oninput: (e) => { clearTimeout(custom._t); custom._t = setTimeout(() => lsave({ accent: e.target.value }), 120); } });
+  function drawSwatches() {
+    swatches.innerHTML = '';
+    const cur = String(L().accent).toLowerCase();
+    let known = false;
+    for (const [c, name] of ACCENTS) {
+      const on = c === cur; known = known || on;
+      swatches.append(h('button.swatch' + (on ? '.on' : ''), { title: name, style: 'background:' + c, onclick: () => lsave({ accent: c }) }));
+    }
+    swatches.append(h('label.swatch.own' + (!known ? '.on' : ''), { title: 'Your own colour', style: known ? '' : 'background:' + cur }, custom));
+  }
+  const themeSeg = h('div.seg-mini');
+  function drawTheme() {
+    themeSeg.innerHTML = '';
+    for (const [v, label] of Object.entries(THEMES)) themeSeg.append(h('button' + (L().theme === v ? '.on' : ''), { onclick: () => lsave({ theme: v }) }, label));
+  }
+  const logoBox = h('div.logo-box');
+  function drawLogo() {
+    const l = L();
+    logoBox.innerHTML = '';
+    if (l.logo) logoBox.append(h('img', { src: logoUrl(l), alt: 'Your logo' }));
+    logoBox.append(h('button.btn.sm', { onclick: async () => { const r = await api.look.logo(); if (r && r.message) toast(r.message, true); } }, l.logo ? 'Change' : 'Choose a logo'));
+    if (l.logo) logoBox.append(h('button.btn.ghost.sm', { onclick: () => api.look.logoClear() }, 'Remove'));
+  }
+  function lsave(patch) { return save({ look: patch }).then(() => { drawSwatches(); drawTheme(); drawLogo(); drawPill(); }); }
+  const fontSel = select(L().font, FONTS, (v) => lsave({ font: v }));
+  page.append(h('h2.section#appearance', 'Appearance'), h('div.card',
+    setrow('Theme', '', themeSeg),
+    setrow('Colour', 'Buttons, highlights and the sound bars.', swatches),
+    setrow('Font', h('span.font-sample', 'Notes in English, සිංහල and தமிழ்'), fontSel),
+    setrow('Text size', '', select(L().size, SIZES, (v) => lsave({ size: v }))),
+    setrow('Name at the top', 'Leave empty for Cocoon Notes.', h('input', { type: 'text', value: L().name, maxlength: 40, placeholder: 'e.g. Acme Notes', onchange: (e) => lsave({ name: e.target.value.trim() }) })),
+    setrow('Your logo', 'PNG, JPG, SVG or WebP, up to 2 MB. Shown at the top of the app, and on the minimised pill if you choose.', logoBox),
+    h('div.row', { style: 'margin-top:10px' }, h('button.btn.ghost.sm', { onclick: async () => { await api.look.logoClear(); await save({ look: { ...DEFAULT_LOOK }, dock: { colour: 'dark', logo: 'cocoon', size: 'regular' } }); go('settings', { focus: 'appearance' }); } }, 'Back to Cocoon’s look'))));
+  drawSwatches(); drawTheme(); drawLogo();
+  /* A logo chosen in the file dialog arrives as a settings change. */
+  const offLook = api.settings.onChange(() => { if (!document.body.contains(logoBox)) { offLook(); return; } drawLogo(); drawSwatches(); drawPill(); });
+
   /* Speakers */
   const sp = S.speakers || { separate: true, remember: false };
   const known = h('div.voices-known');
@@ -723,8 +798,9 @@ async function settingsView(arg) {
 
   page.append(h('h2.section', 'Privacy'), h('div.card', h('p', { style: 'font-size:13.5px;line-height:1.6' },
     'No bot joins your meetings. Audio is sent in short clips to the hearing model you chose and is not stored by Cocoon; with a local model it never leaves this computer. Transcripts, notes and screenshots are saved only in your meetings folder. Cocoon Cloud keeps no copy of your meetings.')));
-  page.append(h('h2.section', 'About'), h('div.card', h('p', h('b', 'Cocoon Notes ' + S.version), ' · Made by Cocoon in Sri Lanka · ', h('a', { href: 'https://mycocoon.life/notes-app', target: '_blank' }, 'mycocoon.life/notes-app')),
-    h('p.hint', 'Open source under the MIT licence. The Cocoon name and logo are Cocoon’s trademarks.')));
+  page.append(h('h2.section', 'About'), h('div.card', h('p', h('b', 'Cocoon Notes ' + S.version), ' · Built by Cocoon in Sri Lanka · Free and open for all · ', h('a', { href: 'https://mycocoon.life/notes-app', target: '_blank' }, 'mycocoon.life/notes-app')),
+    h('p.hint', 'Open source under the MIT licence. The Cocoon name and logo are Cocoon’s trademarks.'),
+    h('p.hint.credit', 'Built by ', h('a', { href: 'https://ammarahamed.life', target: '_blank' }, 'Ammar Ahamed'))));
   content.append(page);
   if (arg && arg.focus) { const el = document.getElementById(arg.focus); el && el.scrollIntoView({ block: 'start' }); }
 }
@@ -735,6 +811,8 @@ async function settingsView(arg) {
   K = await api.keys.status();
   templates = await api.templates.list();
   if (S.platform !== 'darwin') document.body.classList.add('win');
+  followLook(api, S.look);
+  showBrand();
   renderChip();
   go('meetings');
 })();

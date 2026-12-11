@@ -43,6 +43,10 @@ const DEFAULTS = {
   hideFromShare: true,
   panelSide: 'right',
   panelPinned: true,
+  // how the app looks (Settings › Appearance)
+  look: { theme: 'light', accent: '#1dda63', font: 'brand', size: 'regular', name: '', logo: '', logoV: 0 },
+  // the small pill a meeting shrinks to at the edge of the screen
+  dock: { logo: 'cocoon', colour: 'dark', size: 'regular', hover: true, lines: true, newVoice: true, named: true, startMin: false, y: 0.38 },
   consentText: 'Quick heads-up: I take notes with Cocoon Notes on my own computer. No bot joins the call and nothing is shared unless I send it. Is that OK with everyone?',
   // dictation
   dictation: {
