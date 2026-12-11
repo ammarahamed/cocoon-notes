@@ -1,7 +1,7 @@
 /* Runs Whisper on this computer with transformers.js: WebGPU when the
  * machine has it, otherwise WebAssembly. Models download once from Hugging
  * Face and are kept in this app's cache; after that it works offline. */
-import { pipeline, env } from '../vendor/transformers.min.js';
+import { pipeline, env, AutoFeatureExtractor, AutoModelForAudioFrameClassification, AutoModel } from '../vendor/transformers.min.js';
 import { hearModel } from '../shared/local-models.js';
 
 const api = window.cocoon;
@@ -74,6 +74,73 @@ async function hear({ model, wav, lang }) {
   return String((out && out.text) || '').trim();
 }
 
+/* ── Telling voices apart ──
+   Two small models, 33 MB together, the ones pyannote's own diarization
+   uses: a segmentation model that marks, every 17 ms, whether nobody, one of
+   up to three people, or two at once are talking; and WeSpeaker, which turns
+   a stretch of one person's speech into a 256-number voice fingerprint.
+   Both run on the CPU in well under a second for a 20 s clip. Fingerprints
+   are numbers, not audio, and never leave this computer. */
+const SEG = 'onnx-community/pyannote-segmentation-3.0';
+const EMB = 'onnx-community/wespeaker-voxceleb-resnet34-LM';
+let voiceP = null;
+function voiceModels() {
+  if (voiceP) return voiceP;
+  const progress = (p) => {
+    if (p.status === 'progress' || p.status === 'download' || p.status === 'done') {
+      api.engine.progress({ model: 'voice', status: p.status, file: p.file, loaded: p.loaded || 0, total: p.total || 0, progress: p.progress || 0 });
+    }
+  };
+  const o = { device: 'wasm', dtype: 'fp32', progress_callback: progress };
+  voiceP = Promise.all([
+    AutoFeatureExtractor.from_pretrained(SEG, o), AutoModelForAudioFrameClassification.from_pretrained(SEG, o),
+    AutoFeatureExtractor.from_pretrained(EMB, o), AutoModel.from_pretrained(EMB, o),
+  ]).then(([segFx, seg, embFx, emb]) => ({ segFx, seg, embFx, emb }));
+  voiceP.catch(() => { voiceP = null; });
+  return voiceP;
+}
+
+/* Powerset classes → who is talking: 0 nobody, 1-3 one person, 4-6 two at once. */
+const WHO = [[], [1], [2], [3], [1, 2], [1, 3], [2, 3]];
+
+async function fingerprint(m, pcm) {
+  const out = await m.emb(await m.embFx(pcm));
+  const t = out.embeddings || out.last_hidden_state || Object.values(out)[0];
+  const v = Array.from(t.data);
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => x / n);
+}
+
+/* → { turns: [{ start, end, spk, emb }] }
+   Turns are runs where exactly one person talks; overlaps and gaps split
+   them. Each turn of 0.8 s or more gets its own fingerprint: the
+   segmentation model finds the change of speaker reliably, but its own
+   "speaker 1/2/3" labels sometimes give two similar voices the same number,
+   so who is who is left to the fingerprints. Shorter turns carry no
+   fingerprint and are joined to a neighbour by the panel. */
+async function voice({ pcm }) {
+  const m = await voiceModels();
+  pcm = pcm instanceof Float32Array ? pcm : new Float32Array(pcm);
+  const { logits } = await m.seg(await m.segFx(pcm));
+  const segs = m.segFx.post_process_speaker_diarization(logits, pcm.length)[0];
+  let turns = [];
+  for (const s of segs) {
+    const who = WHO[s.id] || [];
+    if (who.length !== 1) continue;
+    const last = turns[turns.length - 1];
+    if (last && last.spk === who[0] && s.start - last.end < 0.5) last.end = s.end;
+    else turns.push({ spk: who[0], start: s.start, end: s.end });
+  }
+  turns = turns.filter((t) => t.end - t.start >= 0.25);
+  const out = [];
+  for (const t of turns) {
+    const a = Math.max(0, Math.floor(t.start * 16000)), b = Math.min(pcm.length, Math.ceil(t.end * 16000));
+    const r2 = (x) => Math.round(x * 100) / 100;
+    out.push({ start: r2(t.start), end: r2(t.end), spk: t.spk, emb: t.end - t.start >= 0.8 ? await fingerprint(m, pcm.slice(a, Math.min(b, a + 20 * 16000))) : null });
+  }
+  return { turns: out };
+}
+
 async function remove({ model }) {
   loaded.delete(model);
   try {
@@ -89,6 +156,8 @@ api.engine.onCall(async (msg) => {
     if (msg.type === 'load') { await load(msg.model); result = { gpu: await hasGpu() }; }
     else if (msg.type === 'hear') result = await hear(msg);
     else if (msg.type === 'remove') result = await remove(msg);
+    else if (msg.type === 'voice') result = await voice(msg);
+    else if (msg.type === 'voiceLoad') { await voiceModels(); result = true; }
     else throw new Error('unknown call ' + msg.type);
     api.engine.reply({ id: msg.id, ok: true, result });
   } catch (e) {

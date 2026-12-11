@@ -190,6 +190,14 @@ ipcMain.on('engine:reply', (_, { id, ok, result, error }) => {
 });
 ipcMain.on('engine:progress', (_, data) => broadcast('models:progress', { kind: 'whisper', ...data }));
 
+/* Voice fingerprints for telling speakers apart (see engine.js). */
+ipcMain.handle('voice:analyse', async (_, { pcm }) => {
+  try { return { ok: true, ...(await engineCall('voice', { pcm })) }; } catch (e) { return { ok: false, message: String(e.message || e) }; }
+});
+ipcMain.handle('voice:load', async () => {
+  try { await engineCall('voiceLoad', {}); return { ok: true }; } catch (e) { return { ok: false, message: String(e.message || e) }; }
+});
+
 engines.setLocalHear(async (wavBuf, lang) => {
   const s = getSettings();
   return engineCall('hear', { model: s.whisperModel, wav: new Uint8Array(wavBuf), lang });
@@ -453,7 +461,10 @@ ipcMain.handle('templates:list', () => {
 /* ── IPC: meetings ── */
 ipcMain.handle('meeting:start', (_, o) => startMeeting(o || {}).then((m) => ({ ok: true, ...m, autoShot: undefined }), (e) => ({ ok: false, error: e.code, message: e.message })));
 ipcMain.handle('meeting:current', () => meeting && { id: meeting.id, started: meeting.started, lang: meeting.lang, template: meeting.template, title: meeting.title });
-ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang }) => {
+ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at }) => {
+  /* Tests only: a scripted meeting stands in for the speech model
+     (scripts/script-hear.mjs, which is not part of the installed app). */
+  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_SCRIPT) return (await import('../../scripts/script-hear.mjs')).hear(process.env.COCOON_NOTES_SCRIPT, wav, at);
   try {
     const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: 'meeting' });
     return { ok: true, text: r.text, engine: r.engine, model: r.model };
@@ -465,6 +476,48 @@ ipcMain.handle('meeting:myNotes', (_, { id, text }) => { lib.writeFile(id, 'my-n
 ipcMain.handle('meeting:shot', () => takeShot('manual').then((r) => ({ ok: true, ...r }), (e) => ({ ok: false, message: e.message })));
 ipcMain.handle('meeting:shotUse', (_, { id, index, use }) => { lib.setShotUse(id, index, use); return true; });
 ipcMain.handle('meeting:end', () => endMeeting());
+/* ── who is speaking ── */
+const peopleText = (m) => (Array.isArray(m.people) ? m.people : []).map((p) => p.name + (p.role ? ' — ' + p.role : '')).join('\n');
+ipcMain.handle('meeting:speakers', async (_, { id, transcript, voices }) => {
+  const m = lib.get(id);
+  try {
+    const assign = await engines.speakers({ transcript, voices, people: peopleText(m), agenda: m.agenda || '', lang: m.lang });
+    return { ok: true, assign };
+  } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+/* The transcript is rewritten whole when a voice gets a name, so the file
+   always shows the latest names. */
+ipcMain.handle('meeting:transcript', (_, { id, text }) => { lib.writeFile(id, 'transcript.md', text); return true; });
+
+/* Voice memory: named voice prints (256 numbers each, never audio) kept in
+   this app's data folder when Settings › Speakers › Remember voices is on. */
+const voicesFile = () => path.join(app.getPath('userData'), 'voices.json');
+const readVoices = () => { try { return JSON.parse(fs.readFileSync(voicesFile(), 'utf8')); } catch { return []; } };
+const writeVoices = (list) => fs.writeFileSync(voicesFile(), JSON.stringify(list));
+ipcMain.handle('voices:known', () => (getSettings().speakers.remember ? readVoices().map((v) => ({ name: v.name, emb: v.emb })) : []));
+ipcMain.handle('voices:list', () => readVoices().map((v) => ({ name: v.name, updated: v.updated, meetings: v.meetings || 1 })));
+ipcMain.handle('voices:save', (_, prints) => {
+  if (!getSettings().speakers.remember || !Array.isArray(prints)) return false;
+  const list = readVoices();
+  for (const p of prints) {
+    if (!p || !p.name || !Array.isArray(p.emb) || p.emb.length !== 256 || /^speaker \d+$/i.test(p.name)) continue;
+    const old = list.find((v) => v.name.toLowerCase() === p.name.toLowerCase());
+    if (old) {
+      /* Blend in the new meeting, so the print follows the voice over time. */
+      const w = Math.min(old.meetings || 1, 4);
+      old.emb = old.emb.map((x, i) => (x * w + p.emb[i]) / (w + 1));
+      const n = Math.hypot(...old.emb) || 1; old.emb = old.emb.map((x) => x / n);
+      old.meetings = (old.meetings || 1) + 1; old.updated = new Date().toISOString();
+    } else list.push({ name: p.name, emb: p.emb, meetings: 1, updated: new Date().toISOString() });
+  }
+  writeVoices(list);
+  return true;
+});
+ipcMain.handle('voices:forget', (_, name) => {
+  writeVoices(name ? readVoices().filter((v) => v.name.toLowerCase() !== String(name).toLowerCase()) : []);
+  return true;
+});
+
 ipcMain.handle('meeting:notes', async (_, { id, template, templateText }) => {
   const m = lib.get(id);
   const s = getSettings();
@@ -474,6 +527,7 @@ ipcMain.handle('meeting:notes', async (_, { id, template, templateText }) => {
       transcript: m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 6),
       title: m.title, date: (m.started || '').slice(0, 10), duration: Math.round((m.duration || 0) / 60),
       template: custom ? 'custom' : template, templateText: custom ? custom.text : templateText, lang: m.lang,
+      people: peopleText(m), agenda: m.agenda || '',
     });
     lib.writeFile(id, 'notes.md', r.notes);
     lib.update(id, { template: template || m.template, engine: r.engine, notedAt: new Date().toISOString() });
@@ -484,7 +538,7 @@ ipcMain.handle('meeting:notes', async (_, { id, template, templateText }) => {
 ipcMain.handle('meeting:ask', async (_, { id, question, transcript }) => {
   const m = lib.get(id);
   try {
-    const answer = await engines.ask({ question, transcript: transcript || m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 3), lang: m.lang });
+    const answer = await engines.ask({ question, transcript: transcript || m.transcript, myNotes: m.myNotes, images: lib.shotsForModel(id, 3), lang: m.lang, people: peopleText(m) });
     return { ok: true, answer };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });

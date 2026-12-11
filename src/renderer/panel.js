@@ -6,8 +6,17 @@
  *         system-audio loopback, so no bot ever joins the meeting.
  * Each is cut into clips at natural pauses and transcribed as it goes. Lines
  * are saved to the meeting folder about 20 s after they arrive, once the
- * other side has caught up, so a crash loses almost nothing. */
-import { Track, Chunker, wav } from './audio.js';
+ * other side has caught up, so a crash loses almost nothing.
+ *
+ * Who is speaking: each clip's turns get a voice fingerprint on this
+ * computer (engine.js), the tracker in speakers.js groups them into voices,
+ * and a clip that holds two people is cut where the voice changes, so each
+ * line has one speaker. "On a call" the microphone is you and only the call
+ * is told apart; "In the room" everyone shares the microphone and is told
+ * apart by voice. Names come from you (tap a name, or type "Alex: what
+ * they said" in My notes), from the conversation, and from the AI. */
+import { Track, Chunker, wav, RATE } from './audio.js';
+import { Room, parsePeople } from './speakers.js';
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
@@ -24,6 +33,25 @@ let pending = [];             // clips waiting for text
 let inFlight = 0, seq = 0;
 let notesMd = '';
 let follow = true;
+let room = new Room();          // voices and names (speakers.js)
+let voiceOn = false;            // Settings › Speakers › Tell speakers apart
+let voiceReady = false, voiceBroken = false, slowVoice = 0;
+let standIns = {};              // track → the voice that stands for it without fingerprints
+let baseTranscript = '';        // lines saved before this panel opened (a reload mid-meeting)
+
+/* tiny element helper: h('button.btn.sm', { onclick }, 'Text', child) */
+function h(sel, attrs, ...kids) {
+  const [tag, ...cls] = sel.split('.');
+  const e = document.createElement(tag || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'html') e.innerHTML = v;
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+}
 
 function toast(msg, err) {
   const t = document.createElement('div');
@@ -56,6 +84,7 @@ async function begin(meeting) {
   $('lang').value = M.lang || settings.lang;
   $('autoShots').checked = !!settings.autoShots;
   await fillTemplates(M.template || settings.template);
+  await setupSpeakers();
   state = 'live';
   setStatus();
   await startMic();
@@ -102,7 +131,8 @@ async function startSystem() {
 
 function makeTrack(who, stream) {
   const t = { who, prev: '', lastSpeech: Date.now(), level: 0 };
-  t.chunker = new Chunker({ min: 8, max: 20, onChunk: (c) => queue(who, c) });
+  /* In the room people take shorter turns: shorter clips name them sooner. */
+  t.chunker = new Chunker({ min: room.mode === 'room' ? 6 : 8, max: 20, onChunk: (c) => queue(who, c) });
   t.track = new Track(stream, (pcm, rms) => {
     if (state !== 'live') return;
     const speaking = t.chunker.push(pcm, rms);
@@ -111,7 +141,7 @@ function makeTrack(who, stream) {
     $(who + 'Meter').style.width = Math.round(t.level * 100) + '%';
   });
   /* Clip times count from the start of the meeting, not of the track. */
-  t.chunker.t = elapsed();
+  t.chunker.t = t.from = elapsed();
   return t;
 }
 
@@ -129,27 +159,70 @@ async function pump() {
   }
 }
 async function hear(job) {
-  const t = tracks[job.who];
-  const r = await api.meeting.hear({ wav: wav(job.clip.pcm), who: job.who, prev: t ? t.prev : '', lang: $('lang').value });
+  const { who, clip } = job;
+  /* Who spoke, and where it changes hands inside this clip. */
+  let parts = null;
+  if (useVoice(who)) {
+    /* Usually well under a second. A computer short of memory can stall it:
+       the transcript never waits on it for long. */
+    const r = await Promise.race([
+      api.voice.analyse({ pcm: clip.pcm }),
+      new Promise((done) => setTimeout(() => done({ ok: false, slow: true }), 8000)),
+    ]).catch((e) => ({ ok: false, message: String(e.message || e) }));
+    if (r.ok) { slowVoice = 0; parts = room.pieces(who, r.turns || [], clip.seconds); }
+    else if (r.slow) { parts = []; if (++slowVoice >= 3) voiceFailed('this computer is too busy right now'); }
+    else voiceFailed(r.message);
+  }
+  if (!parts || !parts.length) parts = [{ voice: (parts && tracks[who] && tracks[who].lastVoice) || standIn(who), from: 0, to: clip.seconds }];
+  const jobs = parts.map((p, i) => {
+    const line = i === 0 ? job.line : addLine({ who, t: clip.t0 + p.from, text: 'listening…', pending: true });
+    line.voice = p.voice;
+    paint(line);
+    const pcm = parts.length === 1 ? clip.pcm : clip.pcm.subarray(Math.floor(p.from * RATE), Math.min(clip.pcm.length, Math.ceil(p.to * RATE)));
+    return { line, pcm };
+  });
+  /* In order, so each piece is heard with the one before it as context. */
+  for (const j of jobs) await transcribe(who, j.line, j.pcm);
+}
+async function transcribe(who, line, pcm) {
+  const t = tracks[who];
+  const r = await api.meeting.hear({ wav: wav(pcm), who, prev: t ? t.prev : '', lang: $('lang').value, at: t ? line.t - t.from : line.t });
   const text = r.ok ? (r.text || '').trim() : '';
   if (!r.ok) {
     if (r.error === 'no_key' || r.error === 'bad_code' || r.error === 'bad_key') alertBox(r.message);
-    job.line.text = '';
-    job.line.el.querySelector('.txt').textContent = '[couldn’t transcribe this part]';
-    job.line.failed = true;
+    line.text = '';
+    line.el.querySelector('.txt').textContent = '[couldn’t transcribe this part]';
+    line.failed = true;
   } else if (!text || /^\[?(inaudible|silence|no speech)\]?\.?$/i.test(text)) {
-    removeLine(job.line);
+    removeLine(line);
   } else {
-    job.line.text = text;
-    job.line.pending = false;
-    job.line.rough = r.engine === 'whisper' && $('lang').value !== 'en';
-    job.line.el.classList.remove('pending');
-    job.line.el.classList.toggle('rough', job.line.rough);
-    job.line.el.querySelector('.txt').textContent = text;
+    line.text = text;
+    line.pending = false;
+    line.rough = r.engine === 'whisper' && $('lang').value !== 'en';
+    line.el.classList.remove('pending');
+    line.el.classList.toggle('rough', line.rough);
+    line.el.querySelector('.txt').textContent = text;
     if (t) t.prev = text.slice(-300);
-    dedupe(job.line);
+    dedupe(line);
+    if (!line.gone) settle(line);
   }
   scroll();
+}
+/* When both inputs are hearing speech, a line may be about to turn out to
+   be an echo (the microphone hearing the call). Its voice is only counted,
+   numbered and read for clues once that has had a few seconds to show. */
+const waiting = new Set();
+const echoRisk = () => tracks.me && tracks.them && Date.now() - tracks.me.lastSpeech < 10_000 && Date.now() - tracks.them.lastSpeech < 10_000;
+function settle(line) {
+  if (!echoRisk()) { heard(line); return; }
+  line.waiting = true;
+  waiting.add(line);
+  setTimeout(() => settleNow(line), 6000);
+}
+function settleNow(line) {
+  if (!waiting.delete(line)) return;
+  line.waiting = false;
+  if (!line.gone) heard(line);
 }
 
 /* Without headphones the microphone also hears the call. When a "Me" line
@@ -168,6 +241,7 @@ function dedupe(line) {
     if (!similar(line.text, other.text)) continue;
     const me = line.who === 'me' ? line : other;
     me.gone = true;
+    if (me.counted) { const v = room.get(me.voice); if (v) v.lines--; me.counted = false; relabel(); }
     me.el.classList.add('gone');
     setTimeout(() => me.el.remove(), 900);
     return;
@@ -180,7 +254,7 @@ function addLine({ who, t, text, pending: p }) {
   el.className = 'line ' + who + (p ? ' pending' : '');
   const ts = document.createElement('span'); ts.className = 't'; ts.textContent = mmss(t);
   const body = document.createElement('div');
-  const w = document.createElement('span'); w.className = 'who'; w.textContent = who === 'me' ? 'Me' : 'Them';
+  const w = document.createElement('button'); w.className = 'who'; w.type = 'button'; w.textContent = who === 'me' ? (room.mode === 'room' ? 'Room' : 'Me') : 'Them';
   const tx = document.createElement('span'); tx.className = 'txt'; tx.textContent = text;
   body.append(w, tx); el.append(ts, body);
   /* keep the list in time order */
@@ -189,7 +263,8 @@ function addLine({ who, t, text, pending: p }) {
   if (after && after.el.nextSibling) box.insertBefore(el, after.el.nextSibling);
   else if (!after && lines.length && lines[0].el.isConnected) box.insertBefore(el, box.firstChild);
   else box.appendChild(el);
-  const line = { id: ++seq, who, t, text, pending: !!p, el, committed: false };
+  const line = { id: ++seq, who, t, text, pending: !!p, el, committed: false, voice: null };
+  w.addEventListener('click', (e) => { e.stopPropagation(); namePop(line, w); });
   lines.push(line);
   lines.sort((a, b) => a.t - b.t);
   scroll();
@@ -197,22 +272,32 @@ function addLine({ who, t, text, pending: p }) {
 }
 function removeLine(line) { line.gone = true; line.el.remove(); lines = lines.filter((l) => l !== line); }
 
-/* Save settled lines (20 s old, nothing earlier still waiting) in time order. */
-async function commit(all) {
+/* Save settled lines (20 s old, nothing earlier still waiting) in time order.
+   When a name has changed since lines were saved, the file is written again
+   whole, so it always carries the latest names. One save at a time. */
+let saving = Promise.resolve();
+const said = (l) => !l.gone && !l.pending && !l.failed && l.text;
+const whoOf = (l) => (l.voice ? room.label(l.voice) : l.who === 'me' ? 'Me' : 'Them');
+const fileLine = (l) => '[' + mmss(l.t) + '] ' + whoOf(l) + ': ' + l.text.replace(/\n+/g, ' ') + '\n';
+function commit(all) { saving = saving.then(() => saveLines(all)).catch(() => {}); return saving; }
+async function saveLines(all) {
   if (!M) return;
   const cutoff = all ? Infinity : elapsed() - 20;
   const out = [];
   for (const l of lines) {
     if (l.t > cutoff) break;
-    if (l.pending && !all) break;
+    if ((l.pending || l.waiting) && !all) break;
     if (l.committed) continue;
     l.committed = true;
-    if (!l.gone && !l.failed && !l.pending && l.text) out.push({ t: l.t, who: l.who === 'me' ? 'Me' : 'Them', text: l.text });
+    if (said(l)) { l.written = true; l.savedAs = whoOf(l); out.push({ t: l.t, who: l.savedAs, text: l.text }); }
   }
-  if (out.length) await api.meeting.lines({ id: M.id, lines: out });
+  const renamed = lines.some((l) => l.written && l.savedAs !== whoOf(l) && !out.some((o) => o.t === l.t && o.text === l.text));
+  if (renamed) {
+    const text = (baseTranscript ? baseTranscript + '\n' : '') + lines.filter((l) => l.written && !l.gone).map((l) => { l.savedAs = whoOf(l); return fileLine(l); }).join('');
+    await api.meeting.transcript({ id: M.id, text });
+  } else if (out.length) await api.meeting.lines({ id: M.id, lines: out });
 }
-const liveTranscript = () => lines.filter((l) => !l.gone && !l.pending && !l.failed && l.text)
-  .map((l) => '[' + mmss(l.t) + '] ' + (l.who === 'me' ? 'Me' : 'Them') + ': ' + l.text).join('\n');
+const liveTranscript = () => lines.filter(said).map((l) => '[' + mmss(l.t) + '] ' + whoOf(l) + ': ' + l.text).join('\n');
 
 /* ── scrolling ── */
 const box = $('transcript');
@@ -226,7 +311,7 @@ $('jump').addEventListener('click', () => { follow = true; scroll(); $('jump').c
 function scroll() { if (follow) { autoScrollAt = Date.now(); box.scrollTop = box.scrollHeight; } }
 
 /* ── clock, alerts, saving ── */
-let lastCommit = 0, warned = {};
+let lastCommit = 0, lastTidy = 0, lastAI = 0, warned = {};
 function tick() {
   if (!M || state === 'done') return;
   const e = elapsed();
@@ -246,6 +331,8 @@ function tick() {
       alertBox('Nothing heard for 10 minutes. Still recording; stop when you’re done.');
     }
     if (now - lastCommit > 5000) { lastCommit = now; commit(false); }
+    if (now - lastTidy > 30_000) { lastTidy = now; if (room.tidy().length) relabel(); }
+    if (now - lastAI > 60_000) { lastAI = now; aiPass(false); }
   }
   setTimeout(tick, 500);
 }
@@ -316,7 +403,13 @@ async function stop() {
   /* wait for the last clips */
   const t0 = Date.now();
   while ((pending.length || inFlight) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 300));
+  /* One last look at who is who before the notes are written. */
+  for (const l of [...waiting]) settleNow(l);
+  if (room.tidy().length) relabel();
+  await Promise.race([aiPass(true), new Promise((r) => setTimeout(r, 25_000))]).catch(() => {});
   await commit(true);
+  await saveMeta();
+  if (voiceOn && settings.speakers && settings.speakers.remember) await api.voice.save(room.prints()).catch(() => {});
   await api.meeting.end();
   state = 'done'; setStatus();
   $('clock').textContent = fmt(elapsed());
@@ -328,8 +421,9 @@ async function stop() {
 let padTimer = null;
 $('myNotes').addEventListener('input', () => {
   clearTimeout(padTimer);
-  padTimer = setTimeout(() => M && api.meeting.myNotes({ id: M.id, text: $('myNotes').value }), 700);
+  padTimer = setTimeout(() => { if (M) api.meeting.myNotes({ id: M.id, text: $('myNotes').value }); readCues(false); }, 1200);
 });
+$('myNotes').addEventListener('blur', () => readCues(true));
 function mark() {
   const ta = $('myNotes');
   const stamp = (ta.value && !ta.value.endsWith('\n') ? '\n' : '') + '[' + mmss(elapsed()) + '] ';
@@ -437,6 +531,349 @@ $('editBtn').addEventListener('click', async () => {
   }
 });
 
+/* ── who is speaking ── */
+async function setupSpeakers() {
+  const full = await api.meeting.get(M.id).catch(() => null);
+  baseTranscript = String((full && full.transcript) || '').trim();
+  const mode = (full && full.mode) || settings.meetingMode || 'call';
+  voiceOn = !settings.speakers || settings.speakers.separate !== false;
+  const known = voiceOn ? await api.voice.known().catch(() => []) : [];
+  room = new Room({ mode, people: (full && full.people) || [], known });
+  standIns = {};
+  $('mode').value = mode;
+  $('agendaIn').value = (full && full.agenda) || '';
+  showPeople();
+  applyMode();
+  if (voiceOn) loadVoice();
+  else $('voiceState').textContent = 'Telling voices apart is off in Settings';
+}
+async function loadVoice() {
+  $('voiceState').textContent = 'Getting voice matching ready…';
+  const files = {};
+  const off = api.models.onProgress((p) => {
+    if (p.model !== 'voice' || voiceReady || !p.file) return;
+    files[p.file] = [p.status === 'done' ? (files[p.file] || [0, p.total])[1] : p.loaded, p.total || (files[p.file] || [0, 0])[1]];
+    let a = 0, b = 0;
+    for (const [x, y] of Object.values(files)) { a += x; b += y; }
+    if (b > 2e6) $('voiceState').textContent = 'Downloading voice matching, once (33 MB)… ' + Math.min(100, Math.round((a / 33.5e6) * 100)) + '%';
+  });
+  const r = await api.voice.load().catch((e) => ({ ok: false, message: String(e.message || e) }));
+  if (typeof off === 'function') off();
+  if (r.ok) { voiceReady = true; $('voiceState').textContent = 'Voice matching on, on this computer'; }
+  else voiceFailed(r.message);
+}
+function voiceFailed(msg) {
+  if (voiceBroken) return;
+  voiceBroken = true;
+  $('voiceState').textContent = 'Voice matching unavailable: lines are labelled by input' + (msg ? ' (' + String(msg).slice(0, 80) + ')' : '');
+}
+/* Fingerprints are only used once the model is loaded (the first download
+   must not hold up the transcript) and where they add something: on a call
+   the microphone is always you. */
+const useVoice = (who) => voiceOn && voiceReady && !voiceBroken && (room.mode === 'room' || who === 'them');
+function standIn(who) {
+  if (!standIns[who] || !room.get(standIns[who])) standIns[who] = room.create(who, null, 0, { fallback: true }).id;
+  return standIns[who];
+}
+function applyMode() {
+  $('meLabel').textContent = room.mode === 'room' ? 'Room' : 'Me';
+  $('meLabel').parentElement.title = room.mode === 'room' ? 'Your microphone: everyone in the room' : 'Your microphone';
+  relabel();
+}
+$('mode').addEventListener('change', () => {
+  room.mode = $('mode').value;
+  api.settings.set({ meetingMode: room.mode });
+  applyMode();
+  saveMeta();
+});
+
+const colour = (id) => 'c' + ((parseInt(String(room.resolve(id)).slice(1), 10) - 1) % 8 + 1);
+function paint(line) {
+  const b = line.el.querySelector('.who');
+  if (!b || !line.voice) return;
+  const v = room.get(line.voice);
+  const label = room.label(line.voice);
+  b.textContent = label;
+  const plain = label === 'Me' || label === 'Them' || label === 'Room';
+  b.className = 'who' + (plain ? '' : ' ' + colour(line.voice)) + (v && !v.name && !plain ? ' unnamed' : '') + (v && v.name && v.source !== 'user' ? ' ai' : '');
+  b.title = v && v.name && v.source !== 'user' ? 'Named automatically: ' + v.why + '. Click to change.' : 'Who is this? Click to name this voice.';
+}
+let voicesTimer = null;
+function relabel() {
+  for (const l of lines) if (l.voice) paint(l);
+  clearTimeout(voicesTimer);
+  voicesTimer = setTimeout(showVoices, 250);
+}
+function setName(id, name, source, why) {
+  const before = room.list().length;
+  const kept = room.name(id, name, source, why || (source === 'user' ? 'named by you' : ''));
+  if (room.list().length < before && source === 'user') toast('Joined: those lines were the same person');
+  relabel();
+  showPeople();
+  saveMeta();
+  return kept;
+}
+
+/* A line has been heard: count it for its voice and look for clues in it. */
+function heard(line) {
+  const v = room.get(line.voice);
+  if (v) { v.lines++; v.last = line.text; line.counted = true; }
+  paint(line);
+  if (tracks[line.who]) tracks[line.who].lastVoice = room.resolve(line.voice);
+  for (const a of room.hear(line)) {
+    const r = room.act(a, lines);
+    if (r && r.done) { relabel(); showPeople(); saveMeta(); bar({ kind: 'done', ...r.done }); }
+    else if (r && r.ask) bar({ kind: 'ask', ...r.ask });
+  }
+  askAboutNewVoice();
+  clearTimeout(voicesTimer);
+  voicesTimer = setTimeout(showVoices, 400);
+}
+
+/* ── the bar under the transcript: one question or notice at a time ── */
+let barNow = null, barQueue = [], barTimer = null;
+const asked = new Set();
+function bar(item) {
+  if (item.kind === 'done' && barNow && barNow.voice === item.voice) barNow = null;
+  if (barQueue.some((b) => b.kind === item.kind && b.voice === item.voice)) return;
+  barQueue.push(item);
+  if (!barNow) nextBar();
+}
+function nextBar() {
+  clearTimeout(barTimer);
+  const el = $('whoBar');
+  barNow = null;
+  while (barQueue.length) {
+    const b = barQueue.shift();
+    const v = room.get(b.voice);
+    if (!v) continue;
+    if (b.kind !== 'done' && v.name) continue;          // named meanwhile
+    barNow = b; break;
+  }
+  el.innerHTML = '';
+  el.className = 'whobar' + (barNow ? (barNow.kind === 'done' ? ' done' : '') : ' hidden');
+  if (!barNow) return;
+  const b = barNow, label = room.label(b.voice);
+  const close = h('button.x', { title: 'Close', onclick: () => { asked.add(room.resolve(b.voice)); nextBar(); } }, '✕');
+  if (b.kind === 'done') {
+    el.append(h('span.q', {}, h('b', {}, b.was || 'A voice'), ' is now ', h('b', {}, b.name), h('i', {}, ' · ' + b.why)),
+      h('button', { onclick: () => { undoName(b.voice, b.name); nextBar(); } }, 'Undo'), close);
+    barTimer = setTimeout(nextBar, 12_000);
+  } else if (b.kind === 'ask') {
+    el.append(h('span.q', {}, 'Is ', h('b', {}, label), ' ', h('b', {}, b.name), '?', h('i', {}, ' · ' + b.why)),
+      h('button.yes', { onclick: () => { setName(b.voice, b.name, 'user', 'confirmed by you'); nextBar(); } }, 'Yes'),
+      h('button', { onclick: () => { const v = room.get(b.voice); if (v) (v.no = v.no || new Set()).add(b.name.toLowerCase()); nextBar(); } }, 'No'), close);
+  } else {
+    const v = room.get(b.voice);
+    el.append(h('span.q', {}, 'New voice, ', h('b', {}, label), v && v.last ? h('i', {}, ' “' + v.last.slice(0, 70) + (v.last.length > 70 ? '…' : '') + '”') : '', ' Who is it?'));
+    for (const name of nameChoices(b.voice).slice(0, 6)) el.append(h('button', { onclick: () => { setName(b.voice, name, 'user'); nextBar(); } }, name));
+    const input = h('input', { type: 'text', placeholder: el.querySelectorAll('button').length ? 'Someone else' : 'Their name', onkeydown: (e) => { if (e.key === 'Enter' && input.value.trim()) { setName(b.voice, input.value.trim(), 'user'); nextBar(); } } });
+    el.append(input, close);
+  }
+}
+/* Names a voice could be: people not yet matched to a voice, then Me. */
+function nameChoices(id) {
+  const taken = new Set(room.list().filter((x) => x.name && room.resolve(id) !== x.id).map((x) => x.name.toLowerCase()));
+  const v = room.get(id);
+  const out = room.people.map((p) => p.name).filter((n) => !taken.has(n.toLowerCase()) && !(v && v.no && v.no.has(n.toLowerCase())));
+  if (room.mode === 'room' && !taken.has('me')) out.push('Me');
+  return out;
+}
+function askAboutNewVoice() {
+  if (!M || barNow) return;
+  const several = room.mode === 'room' || room.list('them').filter((v) => !v.fallback && v.lines > 0).length > 1 || room.people.length;
+  if (!several) return;
+  const v = room.list().find((x) => !x.name && !x.fallback && x.lines >= 2 && x.seconds >= 5 && !asked.has(x.id) && !(room.mode === 'call' && x.track === 'me'));
+  if (!v) return;
+  asked.add(v.id);
+  bar({ kind: 'who', voice: v.id });
+}
+function undoName(id, name) {
+  const v = room.get(id);
+  if (!v || !v.name || v.name.toLowerCase() !== String(name).toLowerCase()) return;
+  room.unname(id);
+  relabel(); saveMeta();
+  toast('Undone. That name won’t be suggested for this voice again');
+}
+
+/* ── naming menu on a speaker label ── */
+let popFor = null;
+function namePop(line, anchor) {
+  const pop = $('namePop');
+  if (!line.voice) return;
+  if (popFor === line && !pop.classList.contains('hidden')) { closePop(); return; }
+  popFor = line;
+  const v = room.get(line.voice);
+  const many = v && v.lines > 1;
+  let only = null;
+  const pick = (name) => {
+    closePop();
+    if (only && only.checked) moveLine(line, name);
+    else setName(line.voice, name, 'user');
+  };
+  const holder = (n) => room.list().find((x) => x.name && x.name.toLowerCase() === n.toLowerCase() && x.id !== room.resolve(line.voice));
+  pop.innerHTML = '';
+  pop.append(h('div.h', {}, (v && v.name ? v.name : room.label(line.voice)) + (v ? ' · ' + v.lines + (v.lines === 1 ? ' line' : ' lines') : '') + (v && v.name && v.source !== 'user' ? ' · ' + v.why : '')));
+  const names = room.people.map((p) => p.name);
+  if (room.mode === 'room' || line.who === 'me') names.push('Me');
+  for (const n of names) {
+    const p = room.people.find((x) => x.name === n);
+    const other = holder(n);
+    const current = v && v.name && v.name.toLowerCase() === n.toLowerCase();
+    pop.append(h('button.opt', { onclick: () => pick(n) }, n, h('small', {}, current ? '✓ this voice' : other ? 'joins their lines' : (p && p.role) || '')));
+  }
+  const input = h('input', { type: 'text', placeholder: names.length ? 'Someone else…' : 'Their name', onkeydown: (e) => { if (e.key === 'Enter' && input.value.trim()) pick(input.value.trim()); if (e.key === 'Escape') closePop(); } });
+  pop.append(input);
+  if (v && v.name) pop.append(h('button.opt', { onclick: () => { closePop(); room.unname(line.voice); relabel(); saveMeta(); } }, 'Remove the name'));
+  if (many) { only = h('input', { type: 'checkbox' }); pop.append(h('label', {}, only, 'Only this line (a different person)')); }
+  pop.classList.remove('hidden');
+  const r = anchor.getBoundingClientRect();
+  const top = Math.min(r.bottom + 4, window.innerHeight - pop.offsetHeight - 8);
+  pop.style.top = Math.max(8, top) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+  (pop.querySelector('button.opt') || input).focus();
+}
+function closePop() { $('namePop').classList.add('hidden'); popFor = null; }
+document.addEventListener('click', (e) => { if (!e.target.closest('#namePop')) closePop(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+/* One line said by someone else: it moves to that person's voice. */
+function moveLine(line, name) {
+  const from = room.get(line.voice);
+  let to = room.list(line.who).find((x) => x.name && x.name.toLowerCase() === name.toLowerCase());
+  if (!to) to = room.create(line.who, null, 0, { name, source: 'user', why: 'named by you' });
+  if (from) from.lines--;
+  to.lines++;
+  line.voice = to.id;
+  if (name !== 'Me') room.addPerson(name);
+  relabel(); showPeople(); saveMeta();
+}
+
+/* ── names typed in My notes: "Alex: raining today", "@Alex" ── */
+const cuesRead = new Set();
+function readCues(all) {
+  const ta = $('myNotes');
+  const caretLine = all ? -1 : ta.value.slice(0, ta.selectionStart).split('\n').length - 1;
+  ta.value.split('\n').forEach((raw, i) => {
+    const s = raw.trim();
+    if (!s || i === caretLine || cuesRead.has(s)) return;
+    cuesRead.add(s);
+    const c = room.noteCue(s, lines, elapsed());
+    if (!c || !c.line.voice) return;
+    const id = room.resolve(c.line.voice);
+    const v = room.get(id);
+    if (v && v.name && v.name.toLowerCase() === c.name.toLowerCase()) return;
+    const was = room.label(id);
+    const kept = setName(id, c.name, 'user', 'from your note');
+    bar({ kind: 'done', voice: kept, from: id, name: c.name, why: 'from your note “' + s.slice(0, 40) + (s.length > 40 ? '…' : '') + '”', was });
+  });
+}
+
+/* ── the AI reads the conversation about once a minute ── */
+let aiBusy = false, aiSeen = 0;
+async function aiPass(final) {
+  if (!M || aiBusy || !voiceOn) return;
+  const spoken = lines.filter((l) => said(l) && l.voice);
+  const used = new Set(spoken.map((l) => room.resolve(l.voice)));
+  const open = room.list().filter((v) => used.has(v.id) && !v.name && !v.fallback && v.lines >= (final ? 1 : 2) && !(room.mode === 'call' && v.track === 'me'));
+  if (!open.length || spoken.length < 3 || (!final && spoken.length === aiSeen)) return;
+  aiSeen = spoken.length;
+  aiBusy = true;
+  try {
+    const voices = room.list().filter((v) => used.has(v.id)).map((v) => room.key(v.id) + ': ' + (v.name
+      ? (v.name === 'Me' ? 'Me, the person taking the notes' : v.name) + (v.source === 'user' ? ' (set by the user)' : ' (named from the conversation)')
+      : room.label(v.id) === 'Me' ? 'Me, the person taking the notes (set by the user)' : 'not named yet')).join('\n');
+    const transcript = spoken.slice(-150).map((l) => '[' + mmss(l.t) + '] ' + room.key(l.voice) + ': ' + l.text).join('\n');
+    const r = await api.meeting.speakers({ id: M.id, transcript, voices });
+    if (!r.ok) { aiSeen = 0; return; }                 // try again next minute
+    const given = new Set();
+    for (const a of r.assign || []) {
+      const v = room.byKey(a.voice);
+      if (!v || v.name || v.fallback || given.has(a.name.toLowerCase()) || (v.no && v.no.has(a.name.toLowerCase()))) continue;
+      if (room.list().some((x) => x.name && x.name.toLowerCase() === a.name.toLowerCase())) continue;
+      given.add(a.name.toLowerCase());
+      if (a.confidence >= 0.8) {
+        const was = room.label(v.id);
+        room.name(v.id, a.name, 'ai', a.why || 'from the conversation');
+        relabel(); showPeople(); saveMeta();
+        bar({ kind: 'done', voice: v.id, name: a.name, why: a.why || 'from the conversation', was });
+      } else if (a.confidence >= 0.55) bar({ kind: 'ask', voice: v.id, name: a.name, why: a.why || 'from the conversation' });
+    }
+  } catch { aiSeen = 0; } finally { aiBusy = false; }
+}
+
+/* ── People tab ── */
+let metaTimer = null;
+function saveMeta() {
+  if (!M) return Promise.resolve();
+  clearTimeout(metaTimer);
+  return new Promise((done) => {
+    metaTimer = setTimeout(async () => {
+      await api.meeting.update({ id: M.id, patch: { mode: room.mode, people: room.people, agenda: $('agendaIn').value.trim(), speakers: room.summary() } }).catch(() => {});
+      done();
+    }, 300);
+  });
+}
+function showPeople() {
+  if (document.activeElement === $('peopleIn')) return;
+  $('peopleIn').value = room.people.map((p) => p.name + (p.role ? ', ' + p.role : '')).join('\n');
+  if (barNow && barNow.kind === 'who') { const b = barNow; barQueue.unshift(b); nextBar(); }
+}
+let peopleTimer = null;
+$('peopleIn').addEventListener('input', () => {
+  clearTimeout(peopleTimer);
+  peopleTimer = setTimeout(() => {
+    const named = room.list().filter((v) => v.name && v.name !== 'Me').map((v) => ({ name: v.name, role: '' }));
+    const listed = parsePeople($('peopleIn').value);
+    room.setPeople([...listed, ...named.filter((n) => !listed.some((p) => p.name.toLowerCase() === n.name.toLowerCase()))]);
+    saveMeta();
+    showVoices();
+  }, 500);
+});
+$('agendaIn').addEventListener('input', () => saveMeta());
+let fileFor = 'people';
+$('peopleFileBtn').addEventListener('click', () => { fileFor = 'people'; $('pplFile').click(); });
+$('agendaFileBtn').addEventListener('click', () => { fileFor = 'agenda'; $('pplFile').click(); });
+$('pplFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const text = await window.NotesKit.readTemplate(f);
+    if (fileFor === 'agenda') { $('agendaIn').value = text.slice(0, 4000); saveMeta(); toast('Agenda added'); return; }
+    const found = parsePeople(text);
+    if (!found.length) { toast('No names found in that file', true); return; }
+    const have = parsePeople($('peopleIn').value);
+    for (const p of found) if (!have.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) have.push(p);
+    $('peopleIn').value = have.map((p) => p.name + (p.role ? ', ' + p.role : '')).join('\n');
+    $('peopleIn').dispatchEvent(new Event('input'));
+    toast(found.length + (found.length === 1 ? ' person' : ' people') + ' added');
+  } catch (err) { toast(err.message || 'Couldn’t read that file', true); }
+});
+function showVoices() {
+  const box = $('voiceList');
+  const vs = room.list().filter((v) => v.lines > 0).sort((a, b) => (a.num || 0) - (b.num || 0) || a.id.localeCompare(b.id));
+  box.innerHTML = '';
+  if (!vs.length) { box.append(h('p.hint', {}, 'Voices appear here as people speak.')); return; }
+  for (const v of vs) {
+    const label = room.label(v.id);
+    const where = v.track === 'them' ? (room.mode === 'call' ? 'on the call' : 'through the computer') : room.mode === 'room' ? 'in the room' : 'your microphone';
+    const join = h('select.mini-select', { title: 'Same person as another voice', onchange: (e) => {
+      if (!e.target.value) return;
+      room.merge(v.id, e.target.value); relabel(); saveMeta(); toast('Joined into one voice');
+    } }, h('option', { value: '' }, 'Same as…'), vs.filter((x) => x !== v && x.track === v.track).map((x) => h('option', { value: x.id }, room.label(x.id))));
+    const nameBtn = h('button.btn.ghost.sm', {}, v.name ? 'Rename' : 'Name');
+    nameBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const line = [...lines].reverse().find((l) => l.voice && room.resolve(l.voice) === v.id && said(l));
+      if (line) namePop(line, nameBtn);
+    });
+    box.append(h('div.v', {},
+      h('div.vtop', {}, h('b', { class: label === 'Me' || label === 'Them' || label === 'Room' ? '' : 'who ' + colour(v.id) }, label), h('div.grow'), nameBtn, vs.length > 1 ? join : null),
+      h('div.vmeta', {}, where + ' · ' + v.lines + (v.lines === 1 ? ' line' : ' lines') + (v.name && v.source !== 'user' && v.why ? ' · named automatically: ' + v.why : '')),
+      v.last ? h('div.say', {}, '“' + v.last.slice(0, 90) + (v.last.length > 90 ? '…' : '') + '”') : null));
+  }
+}
+
 /* ── boot ── */
 api.meeting.onBegin((m) => begin(m));
 (async () => {
@@ -451,5 +888,8 @@ window.__notes = {
   state: () => state,
   tracks: () => Object.keys(tracks),
   queue: () => ({ pending: pending.length, inFlight }),
-  lines: () => lines.map((l) => ({ who: l.who, t: Math.round(l.t), text: l.text, pending: !!l.pending, gone: !!l.gone, failed: !!l.failed })),
+  lines: () => lines.map((l) => ({ who: l.who, label: whoOf(l), voice: l.voice, t: Math.round(l.t), text: l.text, pending: !!l.pending, gone: !!l.gone, failed: !!l.failed })),
+  speakers: () => ({ mode: room.mode, voiceOn, voiceReady, voiceBroken, people: room.people, voices: room.summary(), bar: barNow && { kind: barNow.kind, text: $('whoBar').textContent } }),
+  nameLine: (i, name) => { const l = lines.filter(said)[i]; if (l) setName(l.voice, name, 'user'); return l && whoOf(l); },
+  ai: () => aiPass(true),
 };

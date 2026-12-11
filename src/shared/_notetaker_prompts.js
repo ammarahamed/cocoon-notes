@@ -60,7 +60,9 @@ export function notesSystem(tpl, o) {
     (o.date ? ' The meeting date is ' + o.date + '.' : '') +
     (o.vocab ? ' Correct spellings of names and terms: ' + o.vocab + '.' : '') +
     ' The transcript is machine-made and may contain mis-heard words or [inaudible]; use the intended word only where context makes it obvious.' +
-    (o.speakers ? ' Lines marked "Me:" are the person taking the notes; lines marked "Them:" are everyone else on the call. Each line starts with its time in the meeting, [mm:ss]. After each action item, add the time it was agreed, written exactly like (at 12:34).' : '') +
+    (o.speakers ? ' Each line starts with its time in the meeting, [mm:ss], and who spoke. Lines marked "Me:" are the person taking the notes; "Them:" is everyone else on a call; other lines carry the speaker\'s name, or "Speaker 2" and so on for a voice nobody has named. Credit decisions, points and action items to people by name wherever the transcript shows who spoke, and never invent a name for a numbered speaker. After each action item, add the time it was agreed, written exactly like (at 12:34).' : '') +
+    (o.people ? ' The people in the meeting, with roles where known, are listed under PEOPLE below the transcript: spell their names exactly that way.' : '') +
+    (o.agenda ? ' The planned agenda is under AGENDA: follow its order where the template allows, and say which agenda items were not discussed.' : '') +
     (o.myNotes ? ' The note-taker also typed their own notes during the meeting (MY NOTES, below the transcript). Every point in them must appear in your notes, placed in the right section, and what they wrote tells you what mattered most to them. Where the transcript adds detail to one of their points, add it.' : '') +
     (o.images ? ' Screenshots taken during the meeting are attached, in order. Use what they show (slides, figures, names, dashboards) where it adds to what was said, but never describe the screenshots themselves.' : '') + '\n\n' +
     'TEMPLATE:\n<<<\n' + tpl.skeleton + '\n>>>';
@@ -68,7 +70,9 @@ export function notesSystem(tpl, o) {
 
 export function notesUserText(transcript, o) {
   return 'Transcript' + (o.duration ? ' (~' + o.duration + ' min)' : '') + ':\n\n' + transcript +
-    (o.myNotes ? '\n\nMY NOTES:\n' + o.myNotes : '');
+    (o.myNotes ? '\n\nMY NOTES:\n' + o.myNotes : '') +
+    (o.people ? '\n\nPEOPLE:\n' + o.people : '') +
+    (o.agenda ? '\n\nAGENDA:\n' + o.agenda : '');
 }
 
 export function cleanNotes(text) {
@@ -127,7 +131,7 @@ export function cleanPolished(text) {
 export function askSystem(o) {
   return [
     'You answer questions about a meeting, during it or after it, for the person who is taking the notes.',
-    'Use only the transcript, their own notes' + (o.images ? ' and the screenshots attached in order' : '') + '. Lines marked "Me:" are the person asking; "Them:" is everyone else on the call. Each line starts with its time, [mm:ss].',
+    'Use only the transcript, their own notes' + (o.images ? ' and the screenshots attached in order' : '') + '. Lines marked "Me:" are the person asking; "Them:" is everyone else on a call; other lines carry the speaker\'s name, or "Speaker 2" and so on for a voice nobody has named. Each line starts with its time, [mm:ss].',
     o.mixed ? 'The transcript may mix English, Sinhala and Tamil (also in English letters). Understand all of it.' : '',
     'Answer briefly and directly. Give the time (mm:ss) of the part you rely on. If something was not said, say so plainly; never guess or invent.',
     'If they ask for a suggestion (a question to ask, a reply, what to say next), give one or two short options grounded in what was said.',
@@ -135,6 +139,37 @@ export function askSystem(o) {
     o.vocab ? 'Correct spellings of names and terms: ' + o.vocab + '.' : '',
   ].filter(Boolean).join('\n');
 }
-export const askUserText = (transcript, myNotes, question) =>
+export const askUserText = (transcript, myNotes, question, people) =>
   'TRANSCRIPT SO FAR:\n' + (transcript || '(nothing heard yet)') +
-  (myNotes ? '\n\nMY NOTES:\n' + myNotes : '') + '\n\nQUESTION: ' + question;
+  (myNotes ? '\n\nMY NOTES:\n' + myNotes : '') + (people ? '\n\nPEOPLE IN THE MEETING:\n' + people : '') + '\n\nQUESTION: ' + question;
+
+/* ── who is speaking ──
+   Voices come from a voice-matching system (V1, V2 …): the same label is
+   the same voice. The model only puts names on voices, from evidence in
+   what was said; the app decides what to do with its confidence. */
+export function speakersSystem(o) {
+  return [
+    'You work out who is speaking in a meeting transcript, the way an attentive person in the room would.',
+    'Each line is labelled with a voice, V1, V2 and so on, by a voice-matching system: lines with the same label are the same voice, and different labels are almost always different people. Some voices already have names.',
+    'Use only evidence in the transcript and the lists below: someone introducing themselves; someone asked or addressed by name and the next different voice answering; someone thanked or answered by name right after they spoke; what someone says about their own role or work, matched with the roles listed; who presents which agenda item.',
+    o.mixed ? 'The transcript may mix English, Sinhala and Tamil, in their own scripts and in English letters. Names may be written in Sinhala or Tamil script or spelled differently from the list: match them to the list.' : 'Names may be spelled differently from the list: match them to the list.',
+    'Never name a voice without evidence. Never give one name to two voices. Never change a name marked (set by the user). Prefer names from the PEOPLE list; use another name only if someone clearly introduces themselves with it.',
+    'Reply with JSON only, no other text: {"assign":[{"voice":"V3","name":"Priyangani","confidence":0.9,"why":"asked by name at 12:41 and answered"}]}',
+    'confidence: 0.9 or more for direct evidence (a self-introduction, or asked by name and answering at once); 0.6 to 0.85 for indirect evidence (thanked by name, a clear role match); leave out anything weaker. "why": under 12 words, in English, with the time. Return {"assign":[]} if nothing is clear.',
+  ].join('\n');
+}
+export function speakersUserText({ people, agenda, voices, transcript }) {
+  return (people ? 'PEOPLE:\n' + people + '\n\n' : 'PEOPLE: (not given)\n\n') +
+    (agenda ? 'AGENDA:\n' + agenda + '\n\n' : '') +
+    'VOICES:\n' + voices + '\n\nTRANSCRIPT:\n' + transcript;
+}
+export function parseSpeakers(text) {
+  const m = String(text || '').match(/\{[\s\S]*\}/);
+  if (!m) return [];
+  try {
+    const j = JSON.parse(m[0]);
+    return (Array.isArray(j.assign) ? j.assign : [])
+      .filter((a) => a && /^V\d{1,3}$/.test(a.voice) && typeof a.name === 'string' && a.name.trim() && a.name.length <= 60)
+      .map((a) => ({ voice: a.voice, name: a.name.trim(), confidence: Math.max(0, Math.min(1, Number(a.confidence) || 0)), why: String(a.why || '').slice(0, 120) }));
+  } catch { return []; }
+}

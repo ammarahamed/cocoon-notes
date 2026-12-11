@@ -15,6 +15,19 @@ Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT lice
 - The panel asks the system to leave it out of screen sharing and recordings. On newer Macs some apps can still capture it, so check once before an important call.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
 
+**Who said what, on a call or around one laptop**
+- Each voice gets a fingerprint on the device, so the transcript tells people apart: everyone on the other side of a call, or everyone sitting around one microphone in a meeting room ("In the room" mode).
+- When one stretch of audio holds two people, it is cut where the voice changes, so every line has one speaker.
+- The people in the meeting, with their roles, and the agenda can be added before or during it: typed, pasted from an invite, or read from a Word, text, CSV or calendar (.ics) file.
+- Voices get names the way a person in the room would work them out:
+  - tap a speaker and pick who it is; every line in that voice changes, earlier ones too;
+  - type "Alex: it was raining today" in your notes, and the voice that said it becomes Alex;
+  - from the conversation: "I'm Alex"; "Priyangani, can you explain that?" followed by the next voice to answer; "Thanks, Ruwani" right after someone spoke;
+  - about once a minute the writing model reads the conversation with the people list and agenda, and names voices it is sure of, saying why.
+- Names you set are never changed by the app. Names given automatically show their reason and can be undone with one tap.
+- The notes credit decisions and action items to people by name.
+- Optionally, named voices can be remembered between meetings. This is off by default.
+
 **Notes in your shape**
 - Ten built-in templates: general meeting, client or sales call, team meeting or stand-up, one-to-one, job interview, lecture or class, project kick-off, formal minutes, brainstorm or workshop, customer discovery.
 - Upload your own as a Word file, Markdown or text: the notes come out in exactly its headings, tables and checkboxes.
@@ -145,7 +158,7 @@ npm run dist:mac
 npm run dist:win
 ```
 
-`npm install` also copies the speech engine and the Space Grotesk font into `src/vendor`. `npm run check` checks the syntax of every file and the shared prompts and templates. Pushing a tag like `v1.0.1` builds the Mac and Windows apps on GitHub Actions and attaches them to a draft release.
+`npm install` also copies the speech engine and the Space Grotesk font into `src/vendor`. `npm run check` checks the syntax of every file and the shared prompts and templates. `npm run test:speakers` replays a staged four-person meeting through the speaker tracker. Pushing a tag like `v1.0.1` builds the Mac and Windows apps on GitHub Actions and attaches them to a draft release.
 
 ### How it's put together
 
@@ -162,6 +175,7 @@ build/          App and tray icons
 
 - Audio goes only to the chosen hearing model, in short clips, and isn't stored by Cocoon Cloud. With local models, nothing leaves the device.
 - Transcripts, notes and screenshots are stored as plain files on the device. Deleting a meeting moves its folder to the Trash.
+- Voice fingerprints are made on the device and never uploaded. They are lists of numbers, not recordings, and are forgotten when the meeting ends unless Settings › Speakers › Remember voices is on. Remembered voices can be forgotten one by one or all at once. Only names, never fingerprints, are sent with the transcript.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.
 
 ## Licence

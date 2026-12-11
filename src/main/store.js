@@ -33,6 +33,11 @@ const DEFAULTS = {
   meetingsDir: '',
   keepAudio: false,
   autoShots: false,
+  // telling speakers apart: voice fingerprints on this computer (33 MB model,
+  // downloaded once). Remembering named voices between meetings is off until
+  // the user turns it on: a voice print is personal data.
+  speakers: { separate: true, remember: false },
+  meetingMode: 'call',      // 'call' (Me + the call) or 'room' (several people at one microphone)
   shotTarget: 'auto',          // auto | screen | <window source id>
   detectMeetings: true,
   hideFromShare: true,

@@ -274,13 +274,14 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
 }
 
 /* ── meeting notes ── */
-export async function notes({ transcript, myNotes, images, title, date, duration, template, templateText, lang }) {
+export async function notes({ transcript, myNotes, images, title, date, duration, template, templateText, lang, people, agenda }) {
   const s = getSettings();
   const shots = s.includeShots ? (images || []).slice(0, 6) : [];
   if (s.write === 'cocoon') {
     const r = await cocoon('notes', {
       transcript, myNotes, images: shots, title, date, duration: Math.min(60, duration || 0),
       template, templateText, lang: lang || s.lang, notesLang: s.notesLang, vocab: s.vocab.slice(0, 300), speakers: true,
+      people: people || '', agenda: agenda || '',
     }, 150_000);
     return { notes: r.notes, engine: r.engine || 'cocoon' };
   }
@@ -289,7 +290,7 @@ export async function notes({ transcript, myNotes, images, title, date, duration
     : (() => { const t = TEMPLATE_BY_ID[template] || TEMPLATE_BY_ID.general; return { id: t.id, custom: false, focus: t.focus, skeleton: t.skeleton }; })();
   const o = {
     title, date, duration, vocab: s.vocab, notesLang: s.notesLang, mixed: (lang || s.lang) !== 'en',
-    speakers: true, myNotes, images: shots.length ? shots : null,
+    speakers: true, myNotes, images: shots.length ? shots : null, people: people || '', agenda: agenda || '',
   };
   const text = await write({ system: P.notesSystem(tpl, o), text: P.notesUserText(transcript, o), images: shots, maxTokens: 8192 });
   return { notes: P.cleanNotes(text), engine: s.write };
@@ -313,15 +314,30 @@ export async function polish({ text, style, script, appName, mode, selected }) {
 }
 
 /* ── questions about a meeting ── */
-export async function ask({ question, transcript, myNotes, images, lang }) {
+export async function ask({ question, transcript, myNotes, images, lang, people }) {
   const s = getSettings();
   const shots = s.includeShots ? (images || []).slice(-3) : [];
   if (s.write === 'cocoon') {
-    const r = await cocoon('ask', { question, transcript, myNotes, images: shots, lang: lang || s.lang, vocab: s.vocab.slice(0, 300) }, 60_000);
+    const r = await cocoon('ask', { question, transcript, myNotes, images: shots, lang: lang || s.lang, vocab: s.vocab.slice(0, 300), people: people || '' }, 60_000);
     return r.answer;
   }
   const o = { mixed: (lang || s.lang) !== 'en', vocab: s.vocab, images: shots.length > 0 };
-  return P.cleanPolished(await write({ system: P.askSystem(o), text: P.askUserText(transcript, myNotes, question), images: shots, maxTokens: 1500 }));
+  return P.cleanPolished(await write({ system: P.askSystem(o), text: P.askUserText(transcript, myNotes, question, people), images: shots, maxTokens: 1500 }));
+}
+
+/* ── who is speaking ──
+   Voices V1, V2 … from the voice matcher, a recent stretch of transcript,
+   the people and the agenda → [{ voice, name, confidence, why }]. Uses the
+   quick model of the chosen writing engine: it runs about once a minute. */
+export async function speakers({ transcript, voices, people, agenda, lang }) {
+  const s = getSettings();
+  if (s.write === 'cocoon') {
+    const r = await cocoon('speakers', { transcript, voices, people, agenda, lang: lang || s.lang }, 40_000);
+    return r.assign || [];
+  }
+  const o = { mixed: (lang || s.lang) !== 'en' };
+  const text = await write({ system: P.speakersSystem(o), text: P.speakersUserText({ people, agenda, voices, transcript }), maxTokens: 1024, fast: true });
+  return P.parseSpeakers(text);
 }
 
 /* ── key checks for Settings ── */
