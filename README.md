@@ -12,7 +12,7 @@ Made by [Cocoon](https://mycocoon.life). Free and open source under the MIT lice
 - Type your own notes while you listen. Whatever you write steers the AI notes, Granola-style, and ⌘/Ctrl+Enter stamps the time.
 - Screenshots: one click, a hotkey, or automatically when the shared screen changes. Pick which ones the AI reads; slides and numbers on screen end up in the notes.
 - Ask questions mid-meeting ("what did Ruwani agree to?") with answers cited to the minute.
-- The panel is hidden from screen sharing, so the people on the call never see it.
+- The panel asks the system to leave it out of screen sharing and recordings. On newer Macs some apps can still capture it, so check once before an important call.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
 
 **Notes in your shape**
@@ -50,7 +50,7 @@ Keys are encrypted with your Mac's keychain or your Windows account and only eve
 
 Download the latest build from [mycocoon.life/notes-app](https://mycocoon.life/notes-app) or from this repository's Releases.
 
-**Mac.** The app isn't notarised by Apple yet, so the first time, right-click Cocoon Notes in Applications and choose Open, then Open again. If macOS says the app is damaged, run this once in Terminal:
+**Mac.** Open the disk image and drag Cocoon Notes into Applications. The app isn't notarised by Apple yet, so macOS stops it the first time you open it: go to System Settings › Privacy & Security, scroll down and click Open Anyway. If macOS says the app is damaged, run this once in Terminal:
 
 ```bash
 xattr -cr "/Applications/Cocoon Notes.app"
