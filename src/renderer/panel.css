@@ -40,6 +40,11 @@ body { overflow: hidden; background: var(--white); }
 .line.me .who { color: var(--green-dark); }
 .line.them .who { color: var(--violet); }
 .line.pending .txt { color: var(--mute-2); font-style: italic; }
+/* live words: what is being said right now, still changing */
+.line.pending.live .txt { color: var(--soft-ink); font-style: normal; }
+.line.live .txt::after { content: ''; display: inline-block; width: 6px; height: 1em; margin-left: 3px; vertical-align: -2px; border-radius: 1px; background: var(--green); animation: livecaret 1s steps(2, start) infinite; }
+@keyframes livecaret { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .line.live .txt::after { animation: none; opacity: .6; } }
 .line.rough .txt::after { content: ' (rough)'; color: var(--amber); font-size: 11px; }
 .line.gone { opacity: .25; text-decoration: line-through; transition: opacity .6s; }
 @keyframes fade { from { opacity: 0; transform: translateY(3px); } }

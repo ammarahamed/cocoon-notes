@@ -8,7 +8,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 
 **Meeting notes, no bot**
 - A slim panel sits at the edge of your screen. It hears your microphone ("Me") and the call's sound ("Them"), so nothing joins Zoom, Meet or Teams and nobody sees a recorder in the participant list.
-- Live transcript with times, in each word's own script, or in Roman letters for Singlish and Tanglish.
+- Live words: with Cocoon Cloud or your own ElevenLabs key, words appear as people speak and settle into timed lines when they pause. In Sinhala and the Sri Lankan mix, Cocoon Cloud hears each line again more carefully a few seconds later. Each word in its own script, or in Roman letters for Singlish and Tanglish.
 - Type your own notes while you listen. Whatever you write steers the AI notes, Granola-style, and ⌘/Ctrl+Enter stamps the time.
 - Screenshots: one click, a hotkey, or automatically when the shared screen changes. Pick which ones the AI reads; slides and numbers on screen end up in the notes.
 - Ask questions mid-meeting ("what did Ruwani agree to?") with answers cited to the minute.
@@ -85,9 +85,9 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 
 | Hearing (speech to text) | Writing (notes, dictation clean-up, questions) |
 |---|---|
-| Cocoon Cloud, by request: ask in Settings and Cocoon emails a code once approved; Gemini on Cocoon's servers | Cocoon Cloud, by request |
+| Cocoon Cloud, by request: ask in Settings and Cocoon emails a code once approved; live words, plus Gemini for a careful second hearing of Sinhala and mixed lines | Cocoon Cloud, by request |
 | Gemini with your key: Gemini Transcribe 1 for English, Gemini 4 for Sinhala, Tamil and mixed speech | Claude with your key: Opus 5.5, Sonnet 5.5, Haiku 5.5 |
-| ElevenLabs Scribe v3 with your key | Gemini with your key: Gemini 4 |
+| ElevenLabs Scribe v3 with your key, with live words | Gemini with your key: Gemini 4 |
 | OpenAI gpt-transcribe with your key | OpenAI with your key: GPT-6.2 |
 | Any OpenAI-compatible speech service (Groq, your company's server…): web address, model, key | OpenRouter with your key: hundreds of models, picked from its live list with prices and whether each reads pictures |
 | | Any OpenAI-compatible service (Together, Groq, Mistral, Azure, your own server): web address, model, key |
@@ -214,7 +214,7 @@ build/          App and tray icons
 
 ## Privacy
 
-- Audio goes only to the chosen hearing model, in short clips, and isn't stored by Cocoon Cloud. With local models, nothing leaves the device.
+- Audio goes only to the chosen hearing model and isn't stored by Cocoon Cloud. With live words, the app streams the meeting's sound to the live speech model while you record, over a connection opened with a token that works once; otherwise it sends short clips. With local models, nothing leaves the device.
 - Transcripts, notes, screenshots, sketches and photos are stored as plain files on the device. Deleting a meeting or a picture moves it to the Trash.
 - Photos lose their location and camera details (EXIF) when they're added. Pictures go to the writing model only if "Use in notes" is on, shrunk to 1568 px; the saved copy stays full size.
 - Inside the app, a meeting's folder serves only its pictures and recording to the windows; transcripts and notes are read through the app, never as web addresses.

@@ -48,7 +48,7 @@ const setrow = (title, sub, control) => h('div.setrow', h('div.lbl', h('b', titl
 
 /* ── engines: names for people ── */
 const HEAR = {
-  cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code. Gemini on our servers: the best for Sinhala, Tamil and the mix.', key: 'cocoonCode' },
+  cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code. Words appear as people speak, with an extra careful pass for Sinhala and the mix.', key: 'cocoonCode' },
   gemini: { name: 'Gemini (your key)', blurb: 'Gemini Transcribe 1 for English, Gemini 4 for Sinhala, Tamil and the mix. Billed to your Google account.', key: 'gemini' },
   elevenlabs: { name: 'ElevenLabs Scribe v3 (your key)', blurb: 'Strong on accents and noisy rooms; supports Sinhala and Tamil.', key: 'elevenlabs' },
   openai: { name: 'OpenAI (your key)', blurb: 'gpt-transcribe. Good English; weaker on Sinhala and Tamil.', key: 'openai' },
@@ -420,6 +420,10 @@ async function models(arg) {
     if (id === 'cocoon' && S.hear === 'cocoon') return select(S.geminiHear === 'gemini-transcribe-1' ? 'gemini-transcribe-1' : 'auto', { auto: 'Automatic (best model per language)', 'gemini-transcribe-1': 'Prefer Gemini Transcribe 1' }, (v) => save({ geminiHear: v }));
     return null;
   }));
+  if (S.hear === 'cocoon' || S.hear === 'elevenlabs') {
+    page.append(h('div.settings', setrow('Live words', 'Words appear as people speak, and settle into lines when they pause. In Sinhala and the mix, Cocoon Cloud also hears each line again more carefully and tidies it a few seconds later. Off: lines arrive every few seconds instead.',
+      toggle(S.liveWords !== false, (v) => save({ liveWords: v })))));
+  }
   page.append(h('div.ok-box', 'Sinhala and Tamil: Gemini (through Cocoon Cloud or your own key) is clearly the best today. Gemini Transcribe 1 is used for English only, because Google’s list of its languages doesn’t include Sinhala or Tamil yet.'));
   page.append(h('h2.section', 'Writing (notes, dictation clean-up, questions)'));
   page.append(choices('write', WRITE, (id) => {
@@ -787,7 +791,9 @@ async function settingsView(arg) {
     keys.append(h('div.keyrow', h('div', h('div.name', label), url ? h('a.hint', { href: url, target: '_blank' }, 'Get a key') : null), input,
       h('button.btn.sm', { onclick: async () => {
         if (!input.value.trim()) return;
-        K = await api.keys.set(name, input.value.trim()); input.value = ''; input.placeholder = 'Saved ' + K[name]; st.textContent = 'Testing…';
+        K = await api.keys.set(name, input.value.trim());
+        if (K.error) { st.textContent = K.error; return; }
+        input.value = ''; input.placeholder = 'Saved ' + K[name]; st.textContent = 'Testing…';
         const r = await api.keys.test(name); st.textContent = r.message;
       } }, 'Save'),
       h('button.btn.ghost.sm', { onclick: async () => { K = await api.keys.set(name, ''); input.placeholder = 'Paste key'; st.textContent = 'Removed'; } }, 'Remove'), st));

@@ -4,9 +4,12 @@
  *   Me    the microphone
  *   Them  the computer's own sound (everyone else on the call), captured as
  *         system-audio loopback, so no bot ever joins the meeting.
- * Each is cut into clips at natural pauses and transcribed as it goes. Lines
- * are saved to the meeting folder about 20 s after they arrive, once the
- * other side has caught up, so a crash loses almost nothing.
+ * With Cocoon Cloud or an ElevenLabs key each input is streamed (live.js):
+ * words appear while people are speaking and settle into a line when they
+ * pause. Otherwise, or if streaming fails, each input is cut into clips at
+ * natural pauses and transcribed as it goes. Lines are saved to the meeting
+ * folder about 20 s after they arrive, once the other side has caught up, so
+ * a crash loses almost nothing.
  *
  * Who is speaking: each clip's turns get a voice fingerprint on this
  * computer (engine.js), the tracker in speakers.js groups them into voices,
@@ -17,6 +20,7 @@
  * they said" in My notes), from the conversation, and from the AI. */
 import { fillLangSelect } from './langs.js';
 import { Track, Chunker, wav, RATE } from './audio.js';
+import { LiveStream } from './live.js';
 import { Room, parsePeople, uniquePeople } from './speakers.js';
 import { followLook, brandEl } from './look.js';
 
@@ -41,6 +45,9 @@ let voiceOn = false;            // Settings › Speakers › Tell speakers apart
 let voiceReady = false, voiceBroken = false, slowVoice = 0;
 let standIns = {};              // track → the voice that stands for it without fingerprints
 let baseTranscript = '';        // lines saved before this panel opened (a reload mid-meeting)
+let liveOn = false;             // words as people speak (live.js); clips otherwise
+let liveBusy = 0;               // live lines still waiting to know who said them
+let refineQ = [], refining = 0, refineOff = false;   // second hearing of live lines
 
 /* tiny element helper: h('button.btn.sm', { onclick }, 'Text', child) */
 function h(sel, attrs, ...kids) {
@@ -87,6 +94,7 @@ async function begin(meeting) {
   $('autoShots').checked = !!settings.autoShots;
   await fillTemplates(M.template || settings.template);
   await setupSpeakers();
+  liveOn = await api.live.available().catch(() => false);
   state = 'live';
   setStatus();
   await startMic();
@@ -135,16 +143,167 @@ function makeTrack(who, stream) {
   const t = { who, prev: '', lastSpeech: Date.now(), level: 0 };
   /* In the room people take shorter turns: shorter clips name them sooner. */
   t.chunker = new Chunker({ min: room.mode === 'room' ? 6 : 8, max: 20, onChunk: (c) => queue(who, c) });
+  if (liveOn) {
+    t.live = new LiveStream({
+      lang: $('lang').value,
+      onPartial: (text, at) => livePartial(who, text, at),
+      onFinal: (seg) => liveFinal(who, seg),
+      onFail: (why, frames) => liveFailed(who, why, frames),
+    });
+  }
   t.track = new Track(stream, (pcm, rms) => {
     if (state !== 'live') return;
-    const speaking = t.chunker.push(pcm, rms);
+    let speaking;
+    if (t.live && !t.live.failed) { speaking = t.live.push(pcm, rms, t.clock); t.clock += 0.1; }
+    else speaking = t.chunker.push(pcm, rms);
     if (speaking) t.lastSpeech = Date.now();
     t.level = Math.min(1, rms * 12);
     $(who + 'Meter').style.width = Math.round(t.level * 100) + '%';
   });
   /* Clip times count from the start of the meeting, not of the track. */
-  t.chunker.t = t.from = elapsed();
+  t.chunker.t = t.from = t.clock = elapsed();
+  if (t.live) t.live.start(t.clock);
   return t;
+}
+
+/* ── live words ── */
+const NOISE = /^[[(]?(inaudible|silence|no speech|music|noise|background noise)[\])]?\.?$/i;
+const tidyText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+/* The words being said now, in one line per input that keeps changing. */
+function livePartial(who, text, at) {
+  const t = tracks[who];
+  if (!t) return;
+  text = tidyText(text);
+  if (!text) { if (t.liveLine) { removeLine(t.liveLine); t.liveLine = null; } return; }
+  if (!t.liveLine || t.liveLine.gone) {
+    t.liveLine = addLine({ who, t: at, text, pending: true });
+    t.liveLine.el.classList.add('live');
+  } else t.liveLine.el.querySelector('.txt').textContent = text;
+  t.liveLine.text = text;
+  scroll();
+}
+
+/* A finished stretch of speech. It shows at once; who said it follows from
+   its voice (in the room, or on a call with several people), and a stretch
+   that holds two people is cut where the voice changes. */
+async function liveFinal(who, seg) {
+  const t = tracks[who];
+  if (t && t.liveLine) { removeLine(t.liveLine); t.liveLine = null; }
+  const text = tidyText(seg.text);
+  if (!text || NOISE.test(text)) return;
+  const seconds = seg.pcm.length / RATE;
+  const line = addLine({ who, t: seg.t0, text });
+  line.voice = useVoice(who) && t && t.lastVoice && room.get(t.lastVoice) ? t.lastVoice : standIn(who);
+  line.prevText = t ? t.prev : '';
+  if (t) t.prev = text.slice(-300);
+  paint(line);
+  scroll();
+  let parts = null;
+  if (useVoice(who) && seconds >= 0.6) {
+    line.unsure = true; liveBusy++;
+    try {
+      const r = await Promise.race([
+        api.voice.analyse({ pcm: seg.pcm }),
+        new Promise((done) => setTimeout(() => done({ ok: false, slow: true }), 8000)),
+      ]).catch((e) => ({ ok: false, message: String(e.message || e) }));
+      if (r.ok) { slowVoice = 0; parts = room.pieces(who, r.turns || [], seconds); }
+      else if (r.slow) { if (++slowVoice >= 3) voiceFailed('this computer is too busy right now'); }
+      else voiceFailed(r.message);
+    } finally { liveBusy--; line.unsure = false; }
+  }
+  const all = [line];
+  if (parts && parts.length) {
+    const texts = splitWords(text, seg, parts);
+    let first = true;
+    parts.forEach((p, i) => {
+      if (!texts[i]) return;
+      if (first) {
+        first = false;
+        line.voice = p.voice; line.part = p;
+        if (texts[i] !== text) { line.text = texts[i]; line.el.querySelector('.txt').textContent = texts[i]; }
+      } else {
+        const more = addLine({ who, t: seg.t0 + p.from, text: texts[i] });
+        more.voice = p.voice; more.part = p; more.prevText = line.prevText;
+        all.push(more);
+      }
+    });
+    if (first) line.voice = parts[0].voice;
+  }
+  for (const l of all) {
+    paint(l);
+    dedupe(l);
+    if (l.gone) continue;
+    settle(l);
+    if (wantRefine()) {
+      const p = all.length > 1 && l.part;
+      refineLater(l, p ? seg.pcm.subarray(Math.floor(p.from * RATE), Math.min(seg.pcm.length, Math.ceil(p.to * RATE))) : seg.pcm);
+    }
+  }
+  scroll();
+}
+
+/* Share a stretch's words among the voices in it, by each word's time;
+   without word times the whole of it goes to the longest voice. */
+function splitWords(text, seg, parts) {
+  if (parts.length === 1) return [text];
+  if (!seg.words || !seg.words.length) {
+    const longest = parts.reduce((a, p, i) => (p.to - p.from > parts[a].to - parts[a].from ? i : a), 0);
+    return parts.map((_, i) => (i === longest ? text : ''));
+  }
+  const spaced = seg.words.some((w) => /\s/.test(w.text));
+  const out = parts.map(() => []);
+  for (const w of seg.words) {
+    const at = w.at - seg.t0;
+    let i = parts.findIndex((p) => at < p.to);
+    if (i < 0) i = parts.length - 1;
+    out[i].push(w.text);
+  }
+  return out.map((ws) => tidyText(ws.join(spaced ? '' : ' ')));
+}
+
+/* Sinhala and the Sri Lankan mix: the live model is quick but rougher
+   there, so each live line is heard again more carefully (Gemini, through
+   Cocoon Cloud) and its text replaced a few seconds later. */
+const REFINE_LANGS = new Set(['si', 'mix']);
+const wantRefine = () => !refineOff && settings.hear === 'cocoon' && REFINE_LANGS.has($('lang').value);
+function refineLater(line, pcm) {
+  if (pcm.length < RATE * 1.2) return;
+  line.refining = true;
+  refineQ.push({ line, pcm });
+  setTimeout(() => { line.refining = false; }, 30_000);
+  pumpRefine();
+}
+function pumpRefine() {
+  while (refining < 2 && refineQ.length) {
+    const job = refineQ.shift();
+    refining++;
+    refineOne(job).catch(() => {}).finally(() => { refining--; job.line.refining = false; pumpRefine(); });
+  }
+}
+async function refineOne({ line, pcm }) {
+  if (line.gone || refineOff) return;
+  const r = await api.meeting.hear({ wav: wav(pcm), who: line.who, prev: line.prevText || '', lang: $('lang').value, at: line.t, purpose: 'refine' });
+  if (!r || !r.ok) { if (r && ['quota', 'bad_code', 'not_approved'].includes(r.error)) refineOff = true; return; }
+  if (r.engine !== 'gemini') { if (r.engine === 'none') refineOff = true; return; }
+  const text = tidyText(r.text);
+  if (!text || NOISE.test(text) || line.gone || line.committed) return;
+  line.text = text;
+  line.el.querySelector('.txt').textContent = text;
+  const v = room.get(line.voice);
+  if (v && line.counted) v.last = text;
+  dockPush();
+}
+
+/* No live words for this input after all: the clip path picks up from the
+   first audio that wasn't final. */
+function liveFailed(who, why, frames) {
+  const t = tracks[who];
+  if (!t) return;
+  if (t.liveLine) { removeLine(t.liveLine); t.liveLine = null; }
+  t.chunker.t = frames.length ? frames[0].t : t.clock;
+  for (const f of frames) t.chunker.push(f.pcm, f.rms);
+  if (!warned.live) { warned.live = true; toast('Live words are off for this meeting (' + why + '). Lines will arrive a few seconds behind.', true); }
 }
 
 /* ── transcription queue ── */
@@ -288,7 +447,7 @@ async function saveLines(all) {
   const out = [];
   for (const l of lines) {
     if (l.t > cutoff) break;
-    if ((l.pending || l.waiting) && !all) break;
+    if ((l.pending || l.waiting || l.refining || l.unsure) && !all) break;
     if (l.committed) continue;
     l.committed = true;
     if (said(l)) { l.written = true; l.savedAs = whoOf(l); out.push({ t: l.t, who: l.savedAs, text: l.text }); }
@@ -366,10 +525,14 @@ function setStatus() {
 $('pauseBtn').addEventListener('click', () => {
   if (state === 'live') {
     state = 'paused'; pausedAt = Date.now();
-    for (const t of Object.values(tracks)) { t.track.pause(); t.chunker.flush(); }
+    for (const t of Object.values(tracks)) { t.track.pause(); t.chunker.flush(); if (t.live && !t.live.failed) t.live.finish(); }
   } else if (state === 'paused') {
     pausedMs += Date.now() - pausedAt; state = 'live';
-    for (const t of Object.values(tracks)) { t.chunker.t = elapsed(); t.track.resume(); }
+    for (const t of Object.values(tracks)) {
+      t.chunker.t = t.clock = elapsed();
+      t.track.resume();
+      if (t.live && !t.live.failed) t.live.start(t.clock);
+    }
   }
   setStatus();
 });
@@ -389,7 +552,11 @@ $('title').addEventListener('change', () => {
   dockPush();
   api.meeting.update({ id: M.id, patch: { title: M.title } });
 });
-$('lang').addEventListener('change', () => M && api.meeting.update({ id: M.id, patch: { lang: $('lang').value } }));
+$('lang').addEventListener('change', () => {
+  if (!M) return;
+  api.meeting.update({ id: M.id, patch: { lang: $('lang').value } });
+  for (const t of Object.values(tracks)) if (t.live) t.live.setLang($('lang').value);
+});
 $('consentBtn').addEventListener('click', async () => {
   await navigator.clipboard.writeText(settings.consentText);
   toast('Consent message copied: paste it in the meeting chat');
@@ -400,9 +567,18 @@ async function stop() {
   state = 'ending'; setStatus();
   for (const t of Object.values(tracks)) { t.chunker.flush(); t.track.stop(); }
   $('meMeter').style.width = '0'; $('themMeter').style.width = '0';
-  /* wait for the last clips */
+  /* the last live words, then the last clips */
+  await Promise.all(Object.values(tracks).map((t) => (t.live && !t.live.failed ? t.live.finish() : null)));
+  for (const t of Object.values(tracks)) {
+    const rest = t.live && !t.live.failed ? t.live.leftover() : [];
+    if (!rest.length) continue;
+    t.chunker.t = rest[0].t;
+    for (const f of rest) t.chunker.push(f.pcm, f.rms);
+    t.chunker.flush();
+  }
   const t0 = Date.now();
-  while ((pending.length || inFlight) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 300));
+  while ((pending.length || inFlight || liveBusy) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 300));
+  while ((refining || refineQ.length) && Date.now() - t0 < 15_000) await new Promise((r) => setTimeout(r, 300));
   /* One last look at who is who before the notes are written. */
   for (const l of [...waiting]) settleNow(l);
   if (room.tidy().length) relabel();
@@ -974,7 +1150,9 @@ window.addEventListener('beforeunload', () => { commit(true); });
 window.__notes = {
   state: () => state,
   tracks: () => Object.keys(tracks),
-  queue: () => ({ pending: pending.length, inFlight }),
+  queue: () => ({ pending: pending.length, inFlight, liveBusy, refining, refineQ: refineQ.length }),
+  live: () => ({ on: liveOn, tracks: Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.live ? t.live.status() : null])),
+    partial: Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.liveLine && !t.liveLine.gone ? t.liveLine.text : ''])) }),
   lines: () => lines.map((l) => ({ who: l.who, label: whoOf(l), voice: l.voice, t: Math.round(l.t), text: l.text, pending: !!l.pending, gone: !!l.gone, failed: !!l.failed })),
   speakers: () => ({ mode: room.mode, voiceOn, voiceReady, voiceBroken, people: room.people, voices: room.summary(), bar: barNow && { kind: barNow.kind, text: $('whoBar').textContent } }),
   nameLine: (i, name) => { const l = lines.filter(said)[i]; if (l) setName(l.voice, name, 'user'); return l && whoOf(l); },

@@ -23,6 +23,10 @@ contextBridge.exposeInMainWorld('cocoon', {
     /* Where a picked or dropped file is on disk, so the app can copy it. */
     pathFor: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   },
+  live: {
+    available: invoke('live:available'), open: invoke('live:open'), commit: invoke('live:commit'), close: invoke('live:close'),
+    audio: (m) => ipcRenderer.send('live:audio', m), onEvent: on('live:event'),
+  },
   meeting: {
     start: invoke('meeting:start'), current: invoke('meeting:current'), end: invoke('meeting:end'),
     hear: invoke('meeting:hear'), lines: invoke('meeting:lines'), update: invoke('meeting:update'),

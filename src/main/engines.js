@@ -31,7 +31,7 @@ export async function cocoon(op, body, timeoutMs = 60_000) {
     res = await fetch(COCOON_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Cocoon-Client': client() },
-      body: JSON.stringify({ op, email: s.cocoonEmail, code: await getKey('cocoonCode'), ...body }),
+      body: JSON.stringify({ op, email: s.cocoonEmail, code: (body && body.code) || await getKey('cocoonCode'), ...body }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
@@ -330,6 +330,36 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
 }
 
 /* ── meeting notes ── */
+/* A single-use token for one live-words connection (src/main/live.js):
+   from Cocoon Cloud, or minted here with your own ElevenLabs key. Either
+   way only the token reaches the speech service's socket. */
+export const LIVE_MODEL = 'scribe_v3_live';
+export const liveAvailable = () => ['cocoon', 'elevenlabs'].includes(getSettings().hear);
+export async function liveToken() {
+  const s = getSettings();
+  if (s.hear === 'cocoon') {
+    const r = await cocoon('live', {}, 15_000);
+    if (!r.token) throw new EngineError('Cocoon Cloud sent no live token.', 'live_failed');
+    return { token: String(r.token), model: r.model || LIVE_MODEL };
+  }
+  if (s.hear === 'elevenlabs') {
+    const key = await getKey('elevenlabs');
+    if (!key) throw new EngineError('Add your ElevenLabs API key in Settings › Models.', 'no_key');
+    let res;
+    try {
+      res = await fetch('https://api.elevenlabs.io/v1/single-use-token/realtime_scribe', {
+        method: 'POST', headers: { 'xi-api-key': key }, signal: AbortSignal.timeout(10_000),
+      });
+    } catch { throw new EngineError('Could not reach ElevenLabs. Check your internet connection.', 'offline'); }
+    if (res.status === 401) throw new EngineError('ElevenLabs did not accept your API key.', 'bad_key', 401);
+    if (!res.ok) throw new EngineError('ElevenLabs: ' + res.status + ' ' + (await res.text()).slice(0, 160), 'live_failed', res.status);
+    const j = await res.json().catch(() => ({}));
+    if (!j.token) throw new EngineError('ElevenLabs sent no live token.', 'live_failed');
+    return { token: String(j.token), model: LIVE_MODEL };
+  }
+  throw new EngineError('Live words need Cocoon Cloud or your own ElevenLabs key.', 'no_live');
+}
+
 export async function notes({ transcript, myNotes, images, title, date, duration, template, templateText, lang, people, agenda }) {
   const s = getSettings();
   const shots = s.includeShots ? (images || []).slice(0, 6) : [];

@@ -43,6 +43,7 @@ const DEFAULTS = {
   // the user turns it on: a voice print is personal data.
   speakers: { separate: true, remember: false },
   meetingMode: 'call',      // 'call' (Me + the call) or 'room' (several people at one microphone)
+  liveWords: true,          // stream meetings for words as people speak (Cocoon Cloud or an ElevenLabs key)
   shotTarget: 'auto',          // auto | screen | <window source id>
   detectMeetings: true,
   hideFromShare: true,

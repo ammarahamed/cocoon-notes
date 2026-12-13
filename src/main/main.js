@@ -28,6 +28,7 @@ import * as sync from './sync.js';
 import * as reminders from './reminders.js';
 import * as mapedits from './mapedits.js';
 import * as recordings from './recordings.js';
+import * as live from './live.js';
 const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,6 +52,9 @@ protocol.registerSchemesAsPrivileged([
 if (process.env.COCOON_NOTES_DATA) app.setPath('userData', process.env.COCOON_NOTES_DATA);
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setName('Cocoon Notes');
+/* Tests never touch the login keychain: a test build that creates or opens
+   "Cocoon Notes Safe Storage" locks the installed app out of its own keys. */
+if (process.env.COCOON_NOTES_TEST === '1') app.commandLine.appendSwitch('use-mock-keychain');
 
 /* ── state ── */
 const win = { home: null, panel: null, pill: null, dock: null, engine: null };
@@ -557,7 +561,11 @@ ipcMain.handle('settings:set', (_, patch) => {
   return fullSettings();
 });
 ipcMain.handle('keys:status', () => keyStatus());
-ipcMain.handle('keys:set', async (_, { name, value }) => { await setKey(name, value); return keyStatus(); });
+ipcMain.handle('keys:set', async (_, { name, value }) => {
+  const saved = await saveKey(name, value);
+  if (saved !== true) return { ...(await keyStatus()), error: KEYCHAIN_HELP };
+  return keyStatus();
+});
 ipcMain.handle('keys:test', (_, name) => engines.testKey(name));
 ipcMain.handle('openrouter:models', async () => { try { return { ok: true, models: await engines.openrouterModels() }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('cocoon:signup', async (_, { email }) => {
@@ -571,10 +579,25 @@ ipcMain.handle('cocoon:request', async (_, { email, name, org, reason }) => {
   try { return await engines.cocoon('request', { email: clean(email, 200), name: clean(name, 120), org: clean(org, 160), reason: clean(reason, 1000) }); } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
 ipcMain.handle('cocoon:disconnect', async () => { await setKey('cocoonCode', ''); return keyStatus(); });
+/* The keychain can refuse, or stall without a word (an entry another copy
+   of the app made): give up after a while and say so, rather than leave a
+   button that does nothing. */
+const KEYCHAIN_HELP = 'Cocoon Notes couldn’t use this computer’s keychain to save it. Quit Cocoon Notes, reopen it and try again; if it happens again, see mycocoon.life/notes-app.';
+function saveKey(name, value) {
+  return Promise.race([
+    setKey(name, value).then(() => true, (e) => e),
+    new Promise((done) => setTimeout(() => done(new Error('timed out')), 15_000)),
+  ]);
+}
 ipcMain.handle('cocoon:verify', async (_, { email, code }) => {
   setSettings({ cocoonEmail: String(email || '').trim() });
-  if (code) await setKey('cocoonCode', String(code).trim());
-  try { return await engines.cocoon('verify', {}); } catch (e) {
+  const typed = String(code || '').trim();
+  if (typed) {
+    const saved = await saveKey('cocoonCode', typed);
+    if (saved !== true) return { ok: false, error: 'keychain', message: 'Your code is fine, but ' + KEYCHAIN_HELP.charAt(0).toLowerCase() + KEYCHAIN_HELP.slice(1) };
+  }
+  /* The code just typed goes as typed, not read back from the keychain. */
+  try { return await engines.cocoon('verify', typed ? { code: typed } : {}); } catch (e) {
     /* A code that was just typed and refused isn't kept: Settings would call it connected. */
     if (code && e.code !== 'offline') await setKey('cocoonCode', '');
     return { ok: false, error: e.code, message: e.message };
@@ -589,15 +612,31 @@ ipcMain.handle('templates:list', () => {
 /* ── IPC: meetings ── */
 ipcMain.handle('meeting:start', (_, o) => startMeeting(o || {}).then((m) => ({ ok: true, ...m, autoShot: undefined }), (e) => ({ ok: false, error: e.code, message: e.message })));
 ipcMain.handle('meeting:current', () => meeting && { id: meeting.id, started: meeting.started, lang: meeting.lang, template: meeting.template, title: meeting.title });
-ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at, names }) => {
+ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at, names, purpose }) => {
   /* Tests only: a scripted meeting stands in for the speech model
      (scripts/script-hear.mjs, which is not part of the installed app). */
   if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_SCRIPT) return (await import('../../scripts/script-hear.mjs')).hear(process.env.COCOON_NOTES_SCRIPT, wav, at);
   try {
-    const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: 'meeting', names });
+    const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: purpose === 'refine' ? 'refine' : 'meeting', names });
     return { ok: true, text: r.text, engine: r.engine, model: r.model };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
+
+/* Live words (live.js): the panel streams each input and gets words back
+   as people speak. */
+const liveSenders = new WeakSet();
+ipcMain.handle('live:available', () => engines.liveAvailable() && getSettings().liveWords !== false);
+ipcMain.handle('live:open', (e, { lang, plain } = {}) => {
+  if (!liveSenders.has(e.sender)) {
+    liveSenders.add(e.sender);
+    e.sender.on('destroyed', () => live.closeFor(e.sender));
+    e.sender.on('did-start-navigation', (_ev, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) live.closeFor(e.sender); });
+  }
+  return live.open(e.sender, { lang, plain });
+});
+ipcMain.on('live:audio', (_, m) => live.audio(m || {}));
+ipcMain.handle('live:commit', (_, m) => live.commit(m || {}));
+ipcMain.handle('live:close', (_, m) => live.close(m || {}));
 ipcMain.handle('meeting:lines', (_, { id, lines }) => { lib.appendLines(id, lines); return true; });
 ipcMain.handle('meeting:update', (_, { id, patch }) => lib.update(id, patch));
 ipcMain.handle('meeting:myNotes', (_, { id, text }) => { lib.writeFile(id, 'my-notes.md', text); return true; });
