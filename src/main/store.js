@@ -25,6 +25,7 @@ const DEFAULTS = {
   customModel: '',
   customHearModel: '',
   whisperModel: 'onnx-community/whisper-large-v3-turbo',
+  hfHear: [],           // hearing models added from Hugging Face (hf.js inspectHear)
   // language
   lang: 'mix',                 // mix | si | ta | en
   script: 'native',            // native | roman

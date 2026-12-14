@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('cocoon', {
     ollamaStatus: invoke('ollama:status'), ollamaPull: invoke('ollama:pull'), ollamaCancel: invoke('ollama:cancel'), ollamaDelete: invoke('ollama:delete'),
     sysInfo: invoke('sys:info'),
     whisperDownload: invoke('whisper:download'), whisperRemove: invoke('whisper:remove'), onProgress: on('models:progress'),
+    hfSearch: invoke('hf:search'), hfInspect: invoke('hf:inspect'), hfAddHear: invoke('hf:addHear'), hfForgetHear: invoke('hf:forgetHear'), hfOllamaName: invoke('hf:ollamaName'),
   },
   engine: {
     onCall: on('engine:call'),

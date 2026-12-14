@@ -25,7 +25,11 @@ async function hasGpu() {
   return gpu;
 }
 
-async function load(model) {
+/* A model from the catalog, or one added from Hugging Face, which main
+   checked and sends along (its files and whether it takes a language). */
+const about = (model, info) => info || hearModel(model) || {};
+
+async function load(model, info) {
   if (loaded.has(model)) return loaded.get(model);
   const webgpu = await hasGpu();
   const progress = (p) => {
@@ -33,10 +37,16 @@ async function load(model) {
       api.engine.progress({ model, status: p.status, file: p.file, loaded: p.loaded || 0, total: p.total || 0, progress: p.progress || 0 });
     }
   };
-  const make = (device, dtype) => pipeline('automatic-speech-recognition', model, { device, dtype, progress_callback: progress });
+  const m = about(model, info);
+  /* Big models keep their weights in separate .onnx_data files. */
+  const make = (device, dtype) => pipeline('automatic-speech-recognition', model, {
+    device, dtype, progress_callback: progress,
+    ...(m.ext && m.ext[device] && Object.keys(m.ext[device]).length ? { use_external_data_format: m.ext[device] } : {}),
+  });
   /* Most models ship every precision; a few community ones ship only some,
-     so the catalog can say which files to fetch on each device. */
-  const d = (hearModel(model) || {}).dtype || {};
+     so the catalog (or the check of an added model) says which files to
+     fetch on each device. */
+  const d = m.dtype || {};
   const gpuType = d.webgpu || { encoder_model: 'fp16', decoder_model_merged: 'q4' };
   const cpuType = d.wasm || 'q8';
   const p = (webgpu
@@ -66,18 +76,28 @@ function decodeWav(bytes) {
   return res;
 }
 
-async function hear({ model, wav, lang }) {
-  const asr = await load(model);
+async function hear({ model, info: given, wav, lang }) {
+  const asr = await load(model, given);
   const audio = decodeWav(wav);
-  const info = hearModel(model) || {};
+  const info = about(model, given);
   /* Moonshine reads a clip whole and takes no language; Whisper models work
      in 30-second windows and accept a language unless they are English-only. */
   /* transformers.js gives Moonshine 6 tokens per whole second, which cuts
      the last words off short clips; allow 8 a second plus a margin. */
   const opts = info.noLang ? { max_new_tokens: Math.ceil((audio.length / 16000) * 8) + 8 } : { chunk_length_s: 30, stride_length_s: 5, task: 'transcribe' };
-  if (!info.noLang && info.langs !== 'en' && !/\.en$/.test(model) && LANG[lang]) opts.language = LANG[lang];
+  /* A model trained on one language (say a Sinhala fine-tune) is told that
+     language when the meeting is set to the mix or to any language. */
+  const language = LANG[lang] || (info.custom && LANG[info.langs]);
+  if (!info.noLang && info.langs !== 'en' && !/\.en$/.test(model) && language) opts.language = language;
   const out = await asr(audio, opts);
-  return String((out && out.text) || '').trim();
+  let text = String((out && out.text) || '').trim();
+  /* wav2vec2-style models spell in capitals with no punctuation: make it
+     read like a sentence. */
+  if (info.kind === 'ctc' && text && text === text.toUpperCase()) {
+    text = text.toLowerCase().replace(/\bi\b/g, 'I').replace(/\bi'(m|d|ll|ve)\b/g, "I'$1");
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return text;
 }
 
 /* ── Telling voices apart ──
@@ -168,7 +188,7 @@ api.engine.onCall((msg) => {
 async function run(msg) {
   try {
     let result;
-    if (msg.type === 'load') { await load(msg.model); result = { gpu: await hasGpu() }; }
+    if (msg.type === 'load') { await load(msg.model, msg.info); result = { gpu: await hasGpu() }; }
     else if (msg.type === 'hear') result = await hear(msg);
     else if (msg.type === 'remove') result = await remove(msg);
     else if (msg.type === 'voice') result = await voice(msg);

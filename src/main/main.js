@@ -29,6 +29,7 @@ import * as reminders from './reminders.js';
 import * as mapedits from './mapedits.js';
 import * as recordings from './recordings.js';
 import * as live from './live.js';
+import * as hf from './hf.js';
 const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -312,7 +313,7 @@ ipcMain.handle('voice:load', async () => {
 
 engines.setLocalHear(async (wavBuf, lang) => {
   const s = getSettings();
-  return engineCall('hear', { model: s.whisperModel, wav: new Uint8Array(wavBuf), lang });
+  return engineCall('hear', { model: s.whisperModel, info: hfHear(s.whisperModel), wav: new Uint8Array(wavBuf), lang });
 });
 
 /* ── tray ── */
@@ -1092,9 +1093,28 @@ ipcMain.handle('ollama:pull', async (_, model) => {
     return { ok: false, message: /fetch failed|ECONNREFUSED/i.test(e.message) ? 'Ollama is not running. Install it from ollama.com and open it.' : /file does not exist|not found/i.test(e.message) ? 'Ollama has no model called “' + model + '”. Check the name on ollama.com/library.' : e.message };
   } finally { pulls.delete(model); }
 });
+/* Hearing models added from Hugging Face: what the engine needs to load
+   them (which files, whether they take a language), kept in settings. */
+const hfHear = (model) => (getSettings().hfHear || []).find((m) => m.id === model) || null;
+ipcMain.handle('hf:search', async (_, { kind, q }) => {
+  try { return { ok: true, models: await hf.search(kind === 'hear' ? 'hear' : 'write', q) }; } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('hf:inspect', async (_, { kind, id }) => {
+  try { return { ok: true, model: kind === 'hear' ? await hf.inspectHear(id) : await hf.inspectWrite(id) }; } catch (e) { return { ok: false, message: e.message }; }
+});
+/* Checked again here, never taken from the window as it is. */
+ipcMain.handle('hf:addHear', async (_, id) => {
+  try {
+    const m = await hf.inspectHear(id);
+    setSettings({ hfHear: [...(getSettings().hfHear || []).filter((x) => x.id !== m.id), m] });
+    return { ok: true, model: m };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('hf:forgetHear', (_, id) => { setSettings({ hfHear: (getSettings().hfHear || []).filter((x) => x.id !== id) }); return true; });
+ipcMain.handle('hf:ollamaName', (_, { id, quant }) => { try { return { ok: true, name: hf.ollamaName(id, quant) }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('whisper:download', async (_, model) => {
   try {
-    await engineCall('load', { model });
+    await engineCall('load', { model, info: hfHear(model) });
     const s = getSettings();
     const have = new Set(s.whisperDownloaded || []);
     have.add(model);

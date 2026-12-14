@@ -53,7 +53,7 @@ const HEAR = {
   elevenlabs: { name: 'ElevenLabs Scribe v3 (your key)', blurb: 'Strong on accents and noisy rooms; supports Sinhala and Tamil.', key: 'elevenlabs' },
   openai: { name: 'OpenAI (your key)', blurb: 'gpt-transcribe. Good English; weaker on Sinhala and Tamil.', key: 'openai' },
   custom: { name: 'Any OpenAI-compatible service', blurb: 'Groq, Together, your company’s own server… anything with an OpenAI-style speech endpoint. Your key, billed by them.', key: 'custom' },
-  local: { name: 'On this computer (Whisper)', blurb: 'Private and offline after one download. Good English; rough on Sinhala and Tamil.', key: null },
+  local: { name: 'On this computer', blurb: 'Private and offline after one download: Whisper, or any open speech model from Hugging Face. Good English; rough on Sinhala and Tamil.', key: null },
 };
 const WRITE = {
   cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code.', key: 'cocoonCode' },
@@ -395,6 +395,11 @@ const GB = 2 ** 30;
 const fmtGb = (gb) => gb >= 10 ? Math.round(gb) + ' GB' : gb >= 1 ? gb.toFixed(1).replace(/\.0$/, '') + ' GB' : Math.round(gb * 1000) + ' MB';
 const FIT = { good: ['green', 'Runs well here'], tight: ['amber', 'Tight: close other apps'], big: ['red', 'Too big for this computer'], unknown: [null, ''] };
 const LANG_TAG = { multi: '99 languages', en: 'English only', ta: 'Tamil only' };
+/* A hearing model from the catalog, or one added from Hugging Face. */
+const anyHear = (id) => hearModel(id) || (S.hfHear || []).find((m) => m.id === id) || null;
+const langName = (code) => String(LANGS[code] || code).split(' · ')[0];
+const langTag = (code) => LANG_TAG[code] || (code ? langName(code) + ' only' : 'Language not stated');
+const fmtCount = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n || 0);
 
 /* Re-draw the Models screen where the person was, instead of jumping to the top. */
 async function refreshModels(arg) {
@@ -456,7 +461,7 @@ async function models(arg) {
   }
   function toLibrary(tab) { return (e) => { e.preventDefault(); libTab = tab; refreshModels({ focus: 'library' }); }; }
   function localHearSub() {
-    const m = hearModel(S.whisperModel);
+    const m = anyHear(S.whisperModel);
     const ready = (S.whisperDownloaded || []).includes(S.whisperModel);
     return h('div.hint', ready ? 'Using ' + (m ? m.name : S.whisperModel) + '. ' : 'Download a hearing model first. ', h('a', { href: '#', onclick: toLibrary('hear') }, 'Open the library ↓'));
   }
@@ -528,7 +533,7 @@ async function localLibrary(page) {
     h('div.eyebrow', 'Suggested for this computer'),
     h('p', h('b', recH.name), ' to hear and ', h('b', recW.name), ' to write' + (mem ? ': both run comfortably in ' + mem + ' GB.' : '.')),
     h('p.hint', 'Sinhala, or Sinhala mixed with English: no offline model hears it well yet. Hear with Gemini (your key) or Cocoon Cloud (by request), and keep the writing on this computer if you want.')));
-  lib.append(h('div.seg', segBtn('write', 'Writing notes', WRITE_MODELS.length), segBtn('hear', 'Hearing speech', HEAR_MODELS.length)));
+  lib.append(h('div.seg', segBtn('write', 'Writing notes', WRITE_MODELS.length), segBtn('hear', 'Hearing speech', HEAR_MODELS.length + (S.hfHear || []).length)));
   const body = h('div.lib-body');
   lib.append(body);
   if (libTab === 'hear') hearTab(body); else await writeTab(body);
@@ -599,13 +604,17 @@ async function localLibrary(page) {
       for (const o of others) {
         const id = o.name.replace(/:latest$/, ''), gb = (o.size || 0) / GB;
         const inUse = S.write === 'local' && S.localModel.replace(/:latest$/, '') === id;
-        body.append(row(id, [h('div.lm-title', h('b', id)), h('div.lm-tags', h('span.tag', fmtGb(gb)), fitTag(gb))], writeActions(id, id, gb, true, inUse, true)));
+        const hfName = /^hf\.co\//i.test(id) ? id.slice(6) : '';
+        const short = hfName ? hfName.split('/')[1].replace(/:.*/, '').replace(/[-_](i1[-_])?GGUF$/i, '') : id;
+        body.append(row(id, [h('div.lm-title', h('b', short), hfName ? h('span.maker', 'From Hugging Face · ' + hfName) : null),
+          h('div.lm-tags', h('span.tag', fmtGb(gb)), fitTag(gb))], writeActions(id, short, gb, true, inUse, true)));
       }
     }
+    body.append(hfBox('write', st.running, has));
     const input = h('input', { type: 'text', placeholder: 'e.g. deepseek-r1:8b or hf.co/user/model-GGUF', onkeydown: (e) => { if (e.key === 'Enter') go2(); } });
     const any = h('div.lm.anybox',
       h('div.lm-main', h('b', 'Want a model that isn’t listed?'),
-        h('p.hint', ['Type any name from ', h('a', { href: 'https://ollama.com/library', target: '_blank' }, 'ollama.com/library'), ', or a GGUF model on Hugging Face. Any chat model can write notes.'])),
+        h('p.hint', ['Type any name from ', h('a', { href: 'https://ollama.com/library', target: '_blank' }, 'ollama.com/library'), '. Any chat model can write notes.'])),
       h('div.lm-act', input, h('button.btn.sm', { disabled: !st.running, onclick: go2 }, 'Download')),
       h('div.lm-dl.hidden', h('div.progress', h('i')), h('span.dl-status', 'Starting…'), h('button.btn.ghost.sm.dl-cancel.hidden', 'Stop')));
     body.append(any);
@@ -660,18 +669,134 @@ async function localLibrary(page) {
           hearActions(m, got, inUse)));
       }
     }
+    const added = (S.hfHear || []).filter((m) => libFilter === 'all' || test(m));
+    if (added.length) {
+      body.append(h('h3.tier', 'Added from Hugging Face'));
+      for (const m of added) {
+        const got = have.has(m.id);
+        const inUse = got && S.hear === 'local' && S.whisperModel === m.id;
+        const clash = inUse && m.langs && m.langs !== 'multi' && S.lang !== m.langs && !(m.langs !== 'en' && ['mix', 'any'].includes(S.lang));
+        body.append(row(m.id, [
+          h('div.lm-title', h('b', m.name), h('span.maker', m.id)),
+          hearTags(m),
+          h('p.note', 'Community model: Cocoon Notes hasn’t tested it, so try it on a short meeting first.' + (m.kind === 'ctc' ? ' It writes plain words without punctuation; the notes still come out tidy.' : '')),
+          clash ? h('div.warn', 'Your meetings are set to ' + (LANGS[S.lang] || S.lang) + ', but this model was trained on ' + langName(m.langs) + '. Change the language in Settings or pick another model.') : null],
+          hearActions(m, got, inUse)));
+      }
+    }
+    body.append(hfBox('hear', true));
+  }
+  function hearTags(m) {
+    return h('div.lm-tags', h('span.tag', fmtGb(m.gb)), h('span.tag' + (m.langs === 'multi' ? '' : '.violet'), langTag(m.langs)), fitTag(m.gb),
+      m.licence ? h('span.tag', 'Licence: ' + m.licence) : null);
   }
   function hearActions(m, got, inUse) {
     const remove = () => h('button.btn.ghost.sm', { onclick: async () => {
-      if (!confirm('Remove ' + m.name + ' from this computer? It frees about ' + fmtGb(m.gb) + '.')) return;
+      if (!confirm(m.custom
+        ? 'Remove ' + m.name + '? It frees about ' + fmtGb(m.gb) + ' and leaves the list. You can add it from Hugging Face again later.'
+        : 'Remove ' + m.name + ' from this computer? It frees about ' + fmtGb(m.gb) + '.')) return;
       await api.models.whisperRemove(m.id);
+      if (m.custom) await api.models.hfForgetHear(m.id);
       S = await api.settings.get();
       toast(m.name + ' removed');
       refreshModels();
     } }, 'Remove');
     if (inUse) return [h('span.tag.green', 'In use'), remove()];
     if (got) return [h('button.btn.sm', { onclick: async () => { await save({ hear: 'local', whisperModel: m.id }); toast(m.name + ' now hears your meetings'); refreshModels(); } }, 'Use'), remove()];
-    return [h('button.btn.sm', { onclick: () => pullHear(m) }, 'Download ' + fmtGb(m.gb))];
+    return [h('button.btn.sm', { onclick: () => pullHear(m) }, 'Download ' + fmtGb(m.gb)), m.custom ? remove() : null];
+  }
+  /* Add an open model from Hugging Face: search, or paste a name or link;
+     the main process checks it will run here before anything downloads. */
+  function hfBox(kind, ready, haveWrite) {
+    const hear = kind === 'hear';
+    const input = h('input', { type: 'text', spellcheck: false, placeholder: hear ? 'e.g. sinhala, tamil, or owner/model' : 'e.g. sinhala, qwen, or owner/model-GGUF', onkeydown: (e) => { if (e.key === 'Enter') find(); } });
+    const btn = h('button.btn.sm', { onclick: find }, 'Search');
+    const out = h('div.hf-out');
+    const box = h('div.lm.anybox.hfbox',
+      h('div.lm-main', h('b', 'Add an open model from Hugging Face'),
+        h('p.hint', hear
+          ? ['Search open speech models, or paste a model’s name or link. A model runs inside the app when it has an ONNX copy: look for “ONNX” or “transformers.js” in its name. ',
+            h('a', { href: 'https://huggingface.co/models?pipeline_tag=automatic-speech-recognition&library=transformers.js&sort=downloads', target: '_blank' }, 'Browse them ↗')]
+          : ['Search open-weight GGUF models, or paste a model’s name or link. Ollama downloads it straight from Hugging Face. Chat or “instruct” models write the best notes. ',
+            h('a', { href: 'https://huggingface.co/models?library=gguf&sort=downloads', target: '_blank' }, 'Browse them ↗')])),
+      h('div.lm-act', input, btn), out);
+    async function find() {
+      const q = input.value.trim();
+      if (!q) return;
+      if (q.includes('/')) return check(q);
+      btn.disabled = true;
+      out.replaceChildren(h('p.hint', 'Searching Hugging Face…'));
+      const r = await api.models.hfSearch({ kind, q });
+      btn.disabled = false;
+      if (!r.ok) { out.replaceChildren(h('div.warn', r.message)); return; }
+      if (!r.models.length) {
+        out.replaceChildren(h('p.hint', hear ? 'No speech models with an ONNX copy match “' + q + '”. Try another word, such as the language’s name in English.' : 'No GGUF models match “' + q + '”. Try another word.'));
+        return;
+      }
+      out.replaceChildren(...r.models.map((m) => h('div.hf-hit',
+        h('div.hf-hit-main', h('b', m.id), h('span.hint', [fmtCount(m.downloads) + ' downloads', m.licence && 'Licence: ' + m.licence, m.langs.map(langName).join(', ')].filter(Boolean).join(' · '))),
+        h('button.btn.ghost.sm', { onclick: () => check(m.id) }, 'Check'))));
+    }
+    async function check(id) {
+      btn.disabled = true;
+      out.replaceChildren(h('p.hint', 'Checking ' + id + '…'));
+      const r = await api.models.hfInspect({ kind, id });
+      btn.disabled = false;
+      if (!r.ok) { out.replaceChildren(h('div.warn', r.message), h('a.hint', { href: '#', onclick: (e) => { e.preventDefault(); find(); } }, input.value.includes('/') ? '' : '← Back to the results')); return; }
+      out.replaceChildren(hear ? hearPick(r.model) : await writePick(r.model));
+    }
+    function hearPick(m) {
+      const builtIn = hearModel(m.id);
+      const got = (S.whisperDownloaded || []).includes(m.id);
+      const act = got && anyHear(m.id) ? [h('span.tag.green', 'Already downloaded')]
+        : builtIn ? [h('span.hint', 'Already in the library above. '), h('button.btn.sm', { onclick: () => pullHear(builtIn) }, 'Download ' + fmtGb(builtIn.gb))]
+        : [h('button.btn.sm', { onclick: async () => {
+          if (!enoughDisk(m.gb, m.name) || !bigOk(m.gb, m.name)) return;
+          const r = await api.models.hfAddHear(m.id);
+          if (!r.ok) { toast(r.message, true); return; }
+          S = await api.settings.get();
+          pullHear(r.model);
+        } }, 'Add and download ' + fmtGb(m.gb))];
+      return row(m.id, [
+        h('div.lm-title', h('b', m.name), h('span.maker', m.id)),
+        hearTags(m),
+        h('p.good', (m.kind === 'ctc' ? 'A wav2vec2-style model: quick, and writes plain words without punctuation.' : m.type === 'moonshine' ? 'A Moonshine model: fast, English.' : 'A Whisper-style model.') +
+          (m.downloads ? ' ' + fmtCount(m.downloads) + ' downloads on Hugging Face.' : '')),
+        h('p.note', 'Community model: Cocoon Notes hasn’t tested it, so try it on a short meeting first.')], act);
+    }
+    async function writePick(m) {
+      const fits = (q) => fitFor(q.gb, mem) !== 'big';
+      const best = m.quants.find((q) => q.tag === m.quant) || m.quants.find((q) => q.tag === 'Q4_K_M' && fits(q))
+        || [...m.quants].reverse().find((q) => /^Q4/.test(q.tag) && fits(q)) || [...m.quants].reverse().find(fits) || m.quants[0];
+      const sel = h('select', m.quants.map((q) => h('option', { value: q.tag, selected: q.tag === best.tag },
+        q.tag + ' · ' + fmtGb(q.gb) + (fitFor(q.gb, mem) === 'big' ? ' · too big here' : ''))));
+      const go = h('button.btn.sm', { disabled: !ready, title: ready ? '' : 'Install and open Ollama first' }, 'Download ' + fmtGb(best.gb));
+      const quant = () => m.quants.find((q) => q.tag === sel.value) || best;
+      const r = await api.models.hfOllamaName({ id: m.id, quant: best.tag });
+      const named = async () => { const n = await api.models.hfOllamaName({ id: m.id, quant: quant().tag }); return n.ok ? n.name : ''; };
+      const label = async () => {
+        const n = await named();
+        const got = n && haveWrite && haveWrite(n);
+        go.textContent = got ? 'Already downloaded' : 'Download ' + fmtGb(quant().gb);
+        go.disabled = got || !ready;
+      };
+      sel.addEventListener('change', label);
+      label();
+      const el = row(r.ok ? r.name : m.id, [
+        h('div.lm-title', h('b', m.name), h('span.maker', m.id)),
+        h('div.lm-tags', h('span.tag', fmtGb(best.gb)), fitTag(best.gb), m.licence ? h('span.tag', 'Licence: ' + m.licence) : null),
+        h('label.field.hf-quant', h('span', 'Size (smaller is faster; Q4_K_M is a good balance)'), sel),
+        h('p.note', 'Open-weight model from Hugging Face. Cocoon Notes hasn’t tested it, so try it on one meeting first.')], [go]);
+      go.onclick = async () => {
+        const q = quant();
+        const n = await api.models.hfOllamaName({ id: m.id, quant: q.tag });
+        if (!n.ok) { toast(n.message, true); return; }
+        el.dataset.model = n.name;
+        pullWrite(n.name, m.name, q.gb);
+      };
+      return el;
+    }
+    return box;
   }
   async function pullHear(m) {
     if (!enoughDisk(m.gb, m.name)) return;

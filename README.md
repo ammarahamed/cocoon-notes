@@ -91,7 +91,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 | OpenAI gpt-transcribe with your key | OpenAI with your key: GPT-6.2 |
 | Any OpenAI-compatible speech service (Groq, your company's server…): web address, model, key | OpenRouter with your key: hundreds of models, picked from its live list with prices and whether each reads pictures |
 | | Any OpenAI-compatible service (Together, Groq, Mistral, Azure, your own server): web address, model, key |
-| Local, on-device: 11 offline speech models (Whisper, Moonshine and Tamil-trained Whisper), downloaded once inside the app | Local, on-device: 25 open models through Ollama, chosen for meeting notes, plus any other Ollama model by name |
+| Local, on-device: 11 offline speech models (Whisper, Moonshine and Tamil-trained Whisper), downloaded once inside the app, plus open speech models you add from Hugging Face | Local, on-device: 25 open models through Ollama, chosen for meeting notes, plus any other Ollama model by name or open-weight GGUF model from Hugging Face |
 
 Keys are encrypted with the macOS keychain or the Windows user account, and are only ever sent to the provider they belong to. A key for your own OpenAI-compatible service is only sent over https (plain http is allowed for a server on the same computer). With Claude Opus and Sonnet, the app turns on Anthropic's server-side fallbacks, so a busy model is retried on another instead of failing.
 
@@ -164,6 +164,14 @@ No offline model transcribes Sinhala, or Sinhala mixed with English, reliably ye
 
 Download sizes as of December 2026. Memory figures are recommendations: macOS lets models use about two thirds of system memory, and the app checks the actual figure on each machine.
 
+### Open models from Hugging Face
+
+Both tabs of the library end with **Add an open model from Hugging Face**. Search by a word (a language, a model family) or paste a model's name or link, press **Check**, and the app says whether the model will run here, how big it is, its language and its licence before anything downloads.
+
+- **Hearing.** Any speech-to-text model with an ONNX copy runs inside the app: Whisper and its fine-tunes (for example a Sinhala-trained Whisper), Lite Whisper, Moonshine, and wav2vec2-style models. The app picks the right files for your graphics chip or processor. A model trained on one language is told that language when meetings are set to the Sri Lankan mix or to any language. Search shows only models packaged for the app (tagged transformers.js on Hugging Face); a model without an ONNX copy is refused with a note saying why.
+- **Writing.** Any GGUF model on Hugging Face downloads through Ollama (it becomes `hf.co/owner/model:Q4_K_M` in Ollama). Pick a size: Q4_K_M is the usual balance, smaller is faster, and sizes too big for the computer are marked. Chat or instruct models write the best notes.
+- Added models are community models: Cocoon hasn't tested them, so try one on a short meeting first. Only public, ungated models can be added. Models that ask you to sign in and accept terms on Hugging Face are refused.
+
 ## Install
 
 Download the latest build from [mycocoon.life/notes-app](https://mycocoon.life/notes-app) or from this repository's Releases.
@@ -203,7 +211,8 @@ npm run dist:win
 ### How it's put together
 
 ```
-src/main/       Electron main process: windows, tray, hotkeys, model calls, meeting files
+src/main/       Electron main process: windows, tray, hotkeys, model calls, meeting files,
+                and hf.js, which checks models added from Hugging Face
 src/preload.cjs The bridge the windows use (they never see an API key)
 src/renderer/   Home window, meeting panel, dictation pill, local speech engine
 src/mcp/        The read-only MCP server for AI agents (copied to the app's data folder)
@@ -223,6 +232,7 @@ build/          App and tray icons
 - Saving to Drive, iCloud, Dropbox or OneDrive writes into their folder on your computer; their own apps sync it. Webhooks get the meeting only if you add one.
 - The MCP server is read-only, only answers apps on this computer that start it, and is off by default. It refuses everything while switched off.
 - Cocoon Cloud is by request. Cocoon approves each email by hand, and removing access stops that copy of the app using Cocoon Cloud at once. No Cocoon key is in this repository or in the app.
+- Adding a model from Hugging Face asks huggingface.co about that model (its name and files) and nothing else: no meeting, key or account goes with it.
 - Long recordings are listened to on the device, so importing a two-hour file needs a few GB of free memory.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.
 
