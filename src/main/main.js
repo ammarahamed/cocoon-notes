@@ -31,6 +31,7 @@ import * as recordings from './recordings.js';
 import * as live from './live.js';
 import * as hf from './hf.js';
 import * as find from './find.js';
+import * as assist from './assist.js';
 const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -164,8 +165,8 @@ function createPanel({ minimised = false } = {}) {
   });
   if (s.panelPinned) win.panel.setAlwaysOnTop(true, 'floating');
   win.panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  /* Keep the panel out of screen shares and recordings (and out of our own
-     screenshots). The other side never sees it. */
+  /* Privacy mode (on by default): the panel stays out of screen shares,
+     recordings and screenshots. Off, it shows like any other window. */
   win.panel.setContentProtection(!!s.hideFromShare);
   win.panel.loadURL(ui('panel.html'));
   win.panel.once('ready-to-show', () => (minimised ? setDocked(true) : win.panel.showInactive()));
@@ -266,7 +267,7 @@ function createPill() {
   });
   win.pill.setAlwaysOnTop(true, 'screen-saver');
   win.pill.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  win.pill.setContentProtection(true);
+  win.pill.setContentProtection(!!getSettings().hideFromShare);
   win.pill.loadURL(ui('pill.html'));
   win.pill.on('closed', () => { win.pill = null; });
   return win.pill;
@@ -382,8 +383,17 @@ async function endMeeting() {
    screen the panel is on. They stay on this computer and only go to the
    notes model when "use screenshots in notes" is on. */
 const MEETING_WINDOW = /zoom|meet|teams|webex|whereby|slack|huddle|facetime|skype|jitsi|around|gather|discord/i;
+/* The app's own windows, for privacy mode. */
+const ownWindows = () => [win.panel, win.dock, win.pill].filter((w) => w && !w.isDestroyed());
+function applyPrivacy(on) { for (const w of ownWindows()) w.setContentProtection(!!on); }
 async function captureFrame(size) {
-  const sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: size, fetchWindowIcons: false });
+  /* Privacy mode off: the panel shows in shares, but never in our own
+     screenshots of the call. Hide it for the moment of the capture. */
+  const showing = !getSettings().hideFromShare;
+  if (showing) { applyPrivacy(true); await new Promise((r) => setTimeout(r, 60)); }
+  let sources;
+  try { sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: size, fetchWindowIcons: false }); }
+  finally { if (showing && !getSettings().hideFromShare) applyPrivacy(false); }
   const mine = /cocoon notes/i;
   const s = getSettings();
   let pick = null;
@@ -550,8 +560,7 @@ ipcMain.handle('settings:set', (_, patch) => {
   const before = getSettings();
   const s = setSettings(patch);
   if (patch.dictation || patch.hotkeys) applyHotkeys();
-  if ('hideFromShare' in patch && win.panel) win.panel.setContentProtection(!!s.hideFromShare);
-  if ('hideFromShare' in patch && win.dock) win.dock.setContentProtection(!!s.hideFromShare);
+  if ('hideFromShare' in patch) applyPrivacy(s.hideFromShare);
   if (docked && win.dock && (patch.dock || 'panelSide' in patch)) { if (patch.dock && 'size' in patch.dock) dockSize = pillSize(); win.dock.setBounds(dockBounds(dockSize || pillSize())); }
   if ('panelPinned' in patch && win.panel) win.panel.setAlwaysOnTop(!!s.panelPinned, 'floating');
   if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin, openAsHidden: true });
@@ -841,6 +850,15 @@ ipcMain.handle('graph:get', (_, o) => mapedits.overlay(insights.graph(o || {}), 
 /* Find: searched on this computer; only answer() asks the writing model. */
 ipcMain.handle('find:search', async (_, o) => { try { return { ok: true, ...await find.search(String((o && o.q) || ''), { limit: Number(o && o.limit) || 6 }) }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('find:answer', (_, o) => find.answer(String((o && o.q) || ''), o && o.question ? String(o.question) : ''));
+/* ── Live insights (assist.js) ── */
+ipcMain.handle('assist:cue', async (_, o) => {
+  if (!o || !o.id) return { ok: false };
+  const m = lib.get(o.id);
+  try { return await assist.cue({ ...o, title: m.title, agenda: m.agenda || '', people: peopleText(m), lang: m.lang }); }
+  catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+ipcMain.handle('assist:reply', (_, o) => assist.reply({ ...(o || {}), lang: o && o.id ? lib.get(o.id).lang : undefined }));
+ipcMain.handle('assist:research', (_, o) => assist.research(o || {}));
 ipcMain.handle('graph:edit', (_, o) => { try { return mapedits.apply(o || {}); } catch (e) { return { ok: false, message: e.message }; } });
 
 /* ── People ── */

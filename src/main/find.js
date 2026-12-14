@@ -379,9 +379,13 @@ function view(d, s, Q) {
   return r;
 }
 
-export async function search(q, { limit = 6 } = {}) {
+/* Leave one meeting out: the one in progress, when Live insights look for
+   what past meetings said. */
+const notIn = (exclude) => (x) => !(exclude && x.d.meeting && x.d.meeting.id === exclude);
+
+export async function search(q, { limit = 6, exclude = '' } = {}) {
   const Q = parseQuery(q);
-  const ranked = rank(Q, await buckets());
+  const ranked = rank(Q, await buckets()).filter(notIn(exclude));
   const groups = Object.fromEntries(GROUPS.map(([k]) => [k, []]));
   const counts = Object.fromEntries(GROUPS.map(([k]) => [k, 0]));
   const KEEP = Math.max(25, limit);
@@ -442,17 +446,17 @@ const HOW = 'HOW TO ANSWER: the "transcript" above is not one meeting. It is num
   + 'Answer only from them, briefly. After each fact, cite the excerpt number in square brackets, like [3]; you may cite several. Say which meeting and when when it helps. '
   + 'If the excerpts do not answer the question, say you could not find it in the meetings. Never guess.';
 
-export async function answer(q, question) {
+/* The best-matching excerpts, numbered [1], [2] … for a model to cite. */
+export async function excerpts(q, { exclude = '', max = 14, budget = 14_000 } = {}) {
   const Q = parseQuery(q);
-  if (!Q.terms.length && !Q.phrases.length && !Q.hints.length) return { ok: false, message: 'Type what you want to know, for example “What happened with the venue?”' };
-  const ranked = rank(Q, await buckets()).filter((x) => x.d.kind !== 'meeting');
-  if (!ranked.length) return { ok: true, answer: 'Nothing in your meetings matches that yet.', sources: [] };
+  if (!Q.terms.length && !Q.phrases.length && !Q.hints.length) return { Q, lines: [], sources: [] };
+  const ranked = rank(Q, await buckets()).filter((x) => x.d.kind !== 'meeting').filter(notIn(exclude));
   const picked = [], seen = new Set();
   for (const x of ranked) {
     const key = sameKey(x.d);
     if (seen.has(key)) continue;
     seen.add(key); picked.push(x);
-    if (picked.length >= 14) break;
+    if (picked.length >= max) break;
   }
   let size = 0;
   const lines = [], sources = [];
@@ -467,11 +471,18 @@ export async function answer(q, question) {
     else if (d.kind === 'company') text = 'Company: ' + d.title + ' · ' + d.text.slice(0, 400);
     else if (d.kind === 'mapnote') text = 'The user\'s own note on their map: ' + d.text;
     else text = where + ' · ' + ({ mine: 'their own notes', picture: 'a picture', topic: 'topic', summary: 'summary' }[d.kind] || 'notes') + (d.title ? ' (' + d.title + ')' : '') + ': ' + d.text.slice(0, 600);
-    if (size + text.length > 14000) return;
+    if (size + text.length > budget) return;
     size += text.length;
     lines.push('[' + n + '] ' + text);
     sources.push({ n, ...view(d, s, Q) });
   });
+  return { Q, lines, sources };
+}
+
+export async function answer(q, question) {
+  const { Q, lines, sources } = await excerpts(q);
+  if (!Q.terms.length && !Q.phrases.length && !Q.hints.length) return { ok: false, message: 'Type what you want to know, for example “What happened with the venue?”' };
+  if (!lines.length) return { ok: true, answer: 'Nothing in your meetings matches that yet.', sources: [] };
   try {
     const reply = await engines.ask({ question: String(question || Q.raw).slice(0, 450), transcript: lines.join('\n'), myNotes: HOW, images: [], people: '' });
     return { ok: true, answer: String(reply || '').trim(), sources };

@@ -12,5 +12,7 @@ export function write(file, system) {
   if (/^You read a (quick sketch|photo)/.test(s)) return c.see || (s.includes('sketch') ? 'Workshop plan\n- **Important:** Budget Rs. 25,000 → Kandy workshop\n- Question: venue?' : 'Whiteboard\n- January workshops: 3 × 20 people');
   if (/who is speaking/i.test(s)) return JSON.stringify(c.speakers || []);
   if (/meeting notetaker/i.test(s)) return c.notes;
+  if (/producer who feeds a commentator/.test(s)) return JSON.stringify(c.cue || { topic: 'Workshop venue', points: ['Ask about the cost per day'], facts: [], searches: ['Colombo venue prices 2026'], question: null, keywords: ['venue'] });
+  if (s === 'research') return c.research || 'Mock web answer.\n• A fact (Example, 2026)';
   return c.ask || 'OK';
 }

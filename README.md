@@ -12,9 +12,16 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - Heard in the wrong language? For 20 seconds after a line appears, click it (or the small language tag beside it) and pick another: that line's own audio is heard again in that language. Tick "Also for the rest of the meeting" to switch the meeting too. After 20 seconds the line's audio is let go and the line is saved as it is, so there is no going back.
 - Type your own notes while you listen. Whatever you write steers the AI notes, Granola-style, and ⌘/Ctrl+Enter stamps the time.
 - Screenshots: one click, a hotkey, or automatically when the shared screen changes. Pick which ones the AI reads; slides and numbers on screen end up in the notes.
-- Ask questions mid-meeting ("what did Ruwani agree to?") with answers cited to the minute.
-- The panel asks the system to leave it out of screen sharing and recordings. On newer Macs some apps can still capture it, so check once before an important call.
+- Privacy mode (on by default): the panel, the pill and the dictation bar ask the system to leave them out of screen shares, recordings and screenshots, even of the whole screen, so only you see your notes and insights. Switch it with the eye at the top of the panel or in Settings › Meetings. Off, they show like any other window. Either way the app's own screenshots of the call leave them out. On newer Macs some apps can still capture a protected window, and a camera pointed at the screen sees everything, so check once before an important call.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
+
+**Live insights, beside the call**
+- The panel's Insights tab works like the producer beside a commentator. About every half minute of talk it shows a card: the topic, two or three things you could say, numbers and facts that were said in the meeting (with the minute), suggested searches, and what your past meetings, people and Map say about it. Older cards fold to their topic.
+- When someone asks you a question ("Ammar, what do you think?"), a card drafts what you could say from this meeting and your past ones, with the meetings it used. **Research it on the web** checks the question online and answers in a few lines with sources and the searches it ran.
+- Click a suggested search to look it up, or click a past meeting to open it on the moment. Turn on Web in the tab to search once for each new topic without asking.
+- Type any question in the bar: it answers from this meeting and your past ones, then offers the web. The quick questions ("What did I miss?", "Action items so far"…) still answer from this meeting alone.
+- It uses the writing model, or another one picked in Settings › Live insights: Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter can search the web; any OpenAI-compatible service or a model on this computer answers from your meetings only. The live cards use the quick model of that family (Haiku, Flash Lite, Luna) unless you turn it off; replies and web research use the full model.
+- Tell it your name in Settings so it notices questions asked of you. Switch it off in the tab or in Settings; questions still work.
 
 **A pill at the edge of the screen**
 - Press – in the panel and the meeting shrinks to a small pill: a logo and live sound bars. The panel keeps listening and transcribing while it is hidden.
@@ -221,7 +228,8 @@ npm run dist:win
 
 ```
 src/main/       Electron main process: windows, tray, hotkeys, model calls, meeting files,
-                hf.js, which checks models added from Hugging Face, and find.js, the search
+                hf.js, which checks models added from Hugging Face, find.js, the search,
+                and assist.js, the live insights (cards, draft answers, web research)
 src/preload.cjs The bridge the windows use (they never see an API key)
 src/renderer/   Home window, meeting panel, dictation pill, local speech engine
 src/mcp/        The read-only MCP server for AI agents (copied to the app's data folder)
@@ -242,6 +250,7 @@ build/          App and tray icons
 - The MCP server is read-only, only answers apps on this computer that start it, and is off by default. It refuses everything while switched off.
 - Cocoon Cloud is by request. Cocoon approves each email by hand, and removing access stops that copy of the app using Cocoon Cloud at once. No Cocoon key is in this repository or in the app.
 - Find searches on the device. Asking it a question sends only the passages that best match (at most 14, about 14,000 characters) to the writing model you chose: lines from meetings, notes, your notes on the Map, and for people only their name, role, company and facts. Emails, phone numbers and your notes on people never go.
+- Live insights send the last few minutes of the transcript (at most about 7,000 characters), the meeting's title, agenda and people, and the topics and points already shown to the model for Live insights, about twice a minute while it's on and you're recording. Your past meetings are searched on the device; a draft answer sends at most 10 matching passages. Research it sends the question and a short piece of the conversation (at most 1,500 characters) to that model, which searches the web with it. The web search provider sees those search words, not your meetings.
 - Adding a model from Hugging Face asks huggingface.co about that model (its name and files) and nothing else: no meeting, key or account goes with it.
 - Long recordings are listened to on the device, so importing a two-hour file needs a few GB of free memory.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.

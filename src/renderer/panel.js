@@ -80,7 +80,7 @@ const elapsed = () => {
 function tab(name) {
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === name);
   for (const p of document.querySelectorAll('.tab')) p.classList.toggle('on', p.dataset.pane === name);
-  if (name === 'ask') $('askInput').focus();
+  if (name === 'ask') { $('askInput').focus(); ins.unseen = 0; showUnseen(); }
 }
 $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) tab(b.dataset.tab); });
 
@@ -89,6 +89,7 @@ async function begin(meeting) {
   if (M && M.id === meeting.id) return;
   M = meeting;
   settings = await api.settings.get();
+  insReset();
   $('title').value = M.title || '';
   $('lang').value = M.lang || settings.lang;
   $('autoShots').checked = !!settings.autoShots;
@@ -759,23 +760,187 @@ api.meeting.onShot((s) => {
 });
 $('autoShots').addEventListener('change', () => api.settings.set({ autoShots: $('autoShots').checked }));
 
-/* ── ask ── */
+/* ── Insights: live cards, questions asked of you, your past meetings, the web ──
+   Every half minute or so of new talk (sooner when someone ends a line with
+   a question), the latest lines go to the main process (assist.js). Cards
+   arrive newest on top; older ones fold to their topic. */
+const CHIPS = [...document.querySelectorAll('#chips button')].map((b) => b.textContent);
+const ins = { busy: false, at: 0, n: 0, lastQ: '', lastQAt: 0, topics: [], given: [], unseen: 0, backoff: 0, lastTopic: '' };
+const insOn = () => !settings || !settings.assist || settings.assist.live !== false;
+const insNorm = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const dayOf = (d) => { if (!d) return ''; const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); };
+const partsSpan = (parts) => h('span', null, (parts || []).map(([t, hit]) => (hit ? h('mark', null, t) : t)));
+const recentText = (n) => lines.filter(said).slice(-12).map((l) => whoOf(l) + ': ' + l.text).join('\n').slice(-n);
+
+function insReset() {
+  Object.assign(ins, { busy: false, at: 0, n: 0, lastQ: '', lastQAt: 0, topics: [], given: [], unseen: 0, backoff: 0, lastTopic: '' });
+  for (const c of $('feed').querySelectorAll('.card-i')) c.remove();
+  $('feedEmpty').classList.remove('hidden');
+  $('insLive').checked = insOn();
+  $('insWeb').checked = !!(settings && settings.assist && settings.assist.autoWeb);
+  setInsState(insOn() ? 'Insights appear as the conversation gets going.' : 'Live insights are off. Questions below still work.');
+  showUnseen();
+}
+function setInsState(text, err) { const e = $('insState'); e.textContent = text; e.classList.toggle('err', !!err); e.title = text; }
+function showUnseen() {
+  const b = $('tabs').querySelector('[data-tab=ask]');
+  b.textContent = 'Insights';
+  if (ins.unseen) b.append(h('span.count', null, String(Math.min(ins.unseen, 9))));
+}
+function feedAdd(card) {
+  $('feedEmpty').classList.add('hidden');
+  const feed = $('feed');
+  feed.prepend(card);
+  feed.scrollTop = 0;
+  const all = feed.querySelectorAll('.card-i');
+  for (let i = 40; i < all.length; i++) all[i].remove();
+  if (!$('tabs').querySelector('[data-tab=ask]').classList.contains('on')) { ins.unseen++; showUnseen(); }
+  setTimeout(() => card.classList.remove('fresh'), 6000);
+}
+
+/* What your past meetings, people and map say. Opens in the main window. */
+function mapWhere(r) {
+  if (r.kind === 'person') return 'Person · ' + r.title;
+  if (r.kind === 'company') return 'Company · ' + r.title;
+  if (r.kind === 'mapnote') return 'Your note on the map';
+  return [r.meeting && r.meeting.title, r.meeting && dayOf(r.meeting.date), r.time].filter(Boolean).join(' · ');
+}
+function mapList(items) {
+  return h('div.ci-map', null, items.map((r) => h('button', { type: 'button', title: 'Open it in Cocoon Notes', onclick: () => api.panel.openHome({ view: 'find-open', item: r }) },
+    h('span.where', null, (r.n ? '[' + r.n + '] ' : '') + mapWhere(r)), r.who ? h('b', null, r.who + ': ') : null, partsSpan(r.parts))));
+}
+
+function cueCard(c, t) {
+  const card = h('div.card-i.fresh.cue', null, h('div.ci-head', null, h('b', null, c.topic || 'In the conversation'), h('span.ci-time', null, mmss(t))));
+  if (c.points.length) card.append(h('div', null, h('div.ci-sec', null, 'You could say'), h('ul', null, c.points.map((p) => h('li', null, p)))));
+  if (c.facts.length) card.append(h('div', null, h('div.ci-sec', null, 'Said here'), h('ul', null, c.facts.map((f) => h('li.ci-fact', null, f.text, f.at ? h('i', null, ' · ' + f.at) : null)))));
+  if (c.map && c.map.length) card.append(h('div', null, h('div.ci-sec', null, 'From your meetings'), mapList(c.map)));
+  if (c.searches.length) {
+    card.append(h('div', null, h('div.ci-sec', null, 'Look it up'),
+      h('div.ci-looks', null, c.searches.map((q) => h('button', { type: 'button', title: c.web ? 'Search the web for this, with sources' : 'Web search needs Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter for Live insights (Settings)', onclick: (e) => { e.stopPropagation(); webInto(card, q); } }, q)))));
+  }
+  card.addEventListener('click', (e) => { if (card.classList.contains('small') && !e.target.closest('button,a')) { card.classList.remove('small'); card.classList.add('kept'); } });
+  return card;
+}
+
+/* A web search, answered under the card it came from. */
+async function webInto(card, q, context) {
+  const box = h('div.ci-web', null, h('div.ci-sec', null, 'Web · ' + q), h('div.ci-answer.hint', null, h('span.spin'), ' Searching the web…'));
+  card.classList.remove('small');
+  card.append(box);
+  const r = await api.assist.research({ question: q, context: context != null ? context : recentText(1200), lang: settings.notesLang });
+  const a = box.querySelector('.ci-answer');
+  a.classList.remove('hint');
+  a.textContent = r.ok ? (r.answer || 'No answer came back. Try other words.') : (r.message || 'The search didn’t work.');
+  if (r.ok && r.sources && r.sources.length) {
+    box.append(h('div.ci-src', null, r.sources.map((x, i) => h('a', { title: x.url, onclick: () => api.link.open(x.url) }, (i + 1) + '. ' + x.title + ' ', h('span', null, hostOf(x.url))))));
+  }
+  if (r.ok && r.searched && r.searched.length) box.append(h('div.ci-searched', null, 'Searched for ' + r.searched.map((x) => '“' + x + '”').join(', ')));
+}
+
+/* An answer from this meeting and your past ones, with Research it below. */
+function fillAnswer(card, r, q, web = true) {
+  const a = card.querySelector('.ci-answer');
+  a.classList.remove('hint');
+  a.textContent = r.ok ? (r.answer || 'No answer came back.') : (r.message || 'Couldn’t answer that.');
+  if (r.ok && r.sources && r.sources.length) card.append(h('div', null, h('div.ci-sec', null, 'From your meetings'), mapList(r.sources.slice(0, 4))));
+  if (!web) return;
+  const can = r.web !== false;
+  card.append(h('div.ci-acts', null, h('button.btn.sm', {
+    type: 'button', disabled: can ? null : true,
+    title: can ? 'Search the web for this, with sources' : 'Web search needs Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter for Live insights (Settings)',
+    onclick: (e) => { e.currentTarget.parentElement.remove(); webInto(card, q); },
+  }, '⌕ Research it on the web')));
+}
+
+/* Someone asked you something: draft what you could say. */
+async function questionCard(q) {
+  const who = q.who && !/^(them|someone|unknown)$/i.test(q.who) ? q.who : 'Someone';
+  const card = h('div.card-i.fresh.mine-q', null, h('div.ci-head', null, h('b', null, who + ' asked you'), h('span.ci-time', null, q.at || mmss(elapsed()))),
+    h('div.ci-q', null, '“' + q.text + '”'), h('div.ci-answer.hint', null, h('span.spin'), ' Drafting an answer from this meeting and your past ones…'));
+  feedAdd(card);
+  const r = await api.assist.reply({ id: M.id, question: q.text, who, transcript: liveTranscript(), mode: 'reply' });
+  fillAnswer(card, r, q.text);
+}
+
+/* Your own question, from the bar or a chip. Chips ask this meeting only. */
 async function ask(q) {
-  if (!M || !q.trim()) return;
-  const item = document.createElement('div');
-  item.className = 'qa';
-  const qq = document.createElement('div'); qq.className = 'q'; qq.textContent = q;
-  const aa = document.createElement('div'); aa.className = 'a hint'; aa.innerHTML = '<span class="spin"></span>';
-  item.append(qq, aa);
-  $('answers').appendChild(item);
-  $('answers').scrollTop = $('answers').scrollHeight;
-  const r = await api.meeting.ask({ id: M.id, question: q, transcript: liveTranscript() });
-  aa.classList.remove('hint');
-  aa.textContent = r.ok ? r.answer : (r.message || 'Couldn’t answer that.');
-  $('answers').scrollTop = $('answers').scrollHeight;
+  q = String(q || '').trim();
+  if (!M || !q) return;
+  const chip = CHIPS.includes(q);
+  const card = h('div.card-i.fresh.ask', null, h('div.ci-head', null, h('b.ci-q', null, q), h('span.ci-time', null, mmss(elapsed()))),
+    h('div.ci-answer.hint', null, h('span.spin'), chip ? ' Reading the meeting…' : ' Looking in this meeting and your past ones…'));
+  feedAdd(card);
+  const r = chip
+    ? await api.meeting.ask({ id: M.id, question: q, transcript: liveTranscript() })
+    : await api.assist.reply({ id: M.id, question: q, transcript: liveTranscript(), mode: 'ask' });
+  fillAnswer(card, r, q, !chip);
 }
 $('chips').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) ask(b.textContent); });
 $('askForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('askInput').value; $('askInput').value = ''; ask(q); });
+
+/* When to look again: three new lines and 25 s, a question from someone
+   else after 8 s, or any new line after 90 s. */
+function insTick() {
+  if (!M || state !== 'live' || !insOn() || ins.busy || Date.now() < ins.backoff) return;
+  const heard = lines.filter(said);
+  const n = heard.length;
+  if (!n || heard.reduce((a, l) => a + l.text.length, 0) < 160) return;
+  const fresh = n - ins.n;
+  if (fresh <= 0) return;
+  const last = heard[n - 1];
+  const asked = whoOf(last) !== 'Me' && /[?？]\s*$/.test(last.text);
+  const since = Date.now() - ins.at;
+  if ((fresh >= 3 && since >= 25_000) || (asked && since >= 8_000) || since >= 90_000) runCue(n);
+}
+async function runCue(n) {
+  ins.busy = true; ins.at = Date.now(); ins.n = n;
+  const transcript = lines.filter(said).slice(-40).map((l) => '[' + mmss(l.t) + '] ' + whoOf(l) + ': ' + l.text).join('\n');
+  let r;
+  try { r = await api.assist.cue({ id: M.id, transcript, topics: ins.topics, given: ins.given }); } catch (e) { r = { ok: false, message: e.message }; }
+  ins.busy = false;
+  if (!M) return;
+  if (!r || !r.ok) {
+    const long = r && ['quota', 'no_key', 'not_approved', 'request_access', 'bad_code', 'no_model', 'bad_key'].includes(r.error);
+    ins.backoff = Date.now() + (long ? 10 * 60_000 : 60_000);
+    setInsState((r && r.message) || 'Live insights paused for a minute.', true);
+    return;
+  }
+  const c = r.cue;
+  if (!c || (!c.topic && !c.points.length && !c.question)) { setInsState('Listening for a topic…'); return; }
+  setInsState(c.topic ? 'Now: ' + c.topic : 'Listening…');
+  if (c.topic || c.points.length) {
+    const same = c.topic && insNorm(c.topic) === insNorm(ins.lastTopic);
+    const card = cueCard(c, elapsed());
+    [...$('feed').querySelectorAll('.card-i.cue')].slice(same ? 0 : 1).forEach((x) => { if (!x.classList.contains('kept')) x.classList.add('small'); });
+    feedAdd(card);
+    const isNew = c.topic && !ins.topics.some((x) => insNorm(x) === insNorm(c.topic));
+    if (isNew) ins.topics.push(c.topic);
+    if (isNew && settings.assist && settings.assist.autoWeb && c.web && c.searches[0]) webInto(card, c.searches[0]);
+    if (c.topic) ins.lastTopic = c.topic;
+    for (const p of c.points) if (!ins.given.includes(p)) ins.given.push(p);
+    ins.given = ins.given.slice(-12); ins.topics = ins.topics.slice(-12);
+  }
+  if (c.question && insNorm(c.question.text) !== insNorm(ins.lastQ) && Date.now() - ins.lastQAt > 15_000) {
+    ins.lastQ = c.question.text; ins.lastQAt = Date.now();
+    questionCard(c.question);
+  }
+}
+setInterval(insTick, 3000);
+$('insLive').addEventListener('change', async () => {
+  const live = $('insLive').checked;
+  settings.assist = { ...(settings.assist || {}), live };
+  await api.settings.set({ assist: { live } });
+  ins.backoff = 0;
+  setInsState(live ? 'Listening for a topic…' : 'Live insights are off. Questions below still work.');
+});
+$('insWeb').addEventListener('change', async () => {
+  const autoWeb = $('insWeb').checked;
+  settings.assist = { ...(settings.assist || {}), autoWeb };
+  await api.settings.set({ assist: { autoWeb } });
+  toast(autoWeb ? 'Each new topic gets a quick web search' : 'Web searches only when you ask');
+});
 
 /* ── notes ── */
 async function fillTemplates(selected) {
@@ -1236,13 +1401,33 @@ api.dock.onAct((a) => {
 /* Your own name and logo at the top, or Cocoon's wordmark. */
 function showBrand(look) { const b = $('brand'); b.innerHTML = ''; b.append(brandEl(look)); }
 
+/* Privacy mode: the eye says whether the panel shows in screen shares. */
+const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5.5 0 9 5 10 7a17 17 0 0 1-3.1 4M6.3 6.3C3.8 7.9 2.4 10.4 2 12c1 2 4.5 7 10 7a9.6 9.6 0 0 0 5.7-1.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+const EYE_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12c1-2 4.5-7 10-7s9 5 10 7c-1 2-4.5 7-10 7S3 14 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+let privateNow = true;
+function showPrivacy(on) {
+  privateNow = on !== false;
+  const b = $('privacyBtn');
+  b.innerHTML = privateNow ? EYE_OFF : EYE_ON;
+  b.classList.toggle('showing', !privateNow);
+  b.title = privateNow ? 'Privacy mode is on: this panel is hidden from screen shares, recordings and screenshots. Click to show it.' : 'Privacy mode is off: this panel shows in screen shares, recordings and screenshots. Click to hide it.';
+  b.setAttribute('aria-pressed', String(privateNow));
+}
+$('privacyBtn').addEventListener('click', async () => {
+  const on = !privateNow;
+  showPrivacy(on);
+  await api.settings.set({ hideFromShare: on });
+  toast(on ? 'Hidden from screen shares and screenshots' : 'Now showing in screen shares and screenshots');
+});
+
 /* ── boot ── */
 api.meeting.onBegin((m) => begin(m));
 (async () => {
   const s = await api.settings.get();
   followLook(api, s.look);
   showBrand(s.look);
-  api.settings.onChange((x) => showBrand(x.look));
+  showPrivacy(s.hideFromShare);
+  api.settings.onChange((x) => { showBrand(x.look); showPrivacy(x.hideFromShare); if (settings) { settings.assist = x.assist; $('insLive').checked = insOn(); $('insWeb').checked = !!(x.assist && x.assist.autoWeb); } });
   setDocked(await api.dock.status());
   const cur = await api.meeting.current();
   if (cur) begin(cur);
@@ -1262,4 +1447,7 @@ window.__notes = {
   nameLine: (i, name) => { const l = lines.filter(said)[i]; if (l) setName(l.voice, name, 'user'); return l && whoOf(l); },
   ai: () => aiPass(true),
   dock: () => dockState(),
+  insights: () => ({ busy: ins.busy, n: ins.n, topics: ins.topics, unseen: ins.unseen, state: $('insState').textContent,
+    cards: [...$('feed').querySelectorAll('.card-i')].map((c) => ({ kind: [...c.classList].filter((k) => !['card-i', 'fresh'].includes(k)).join(' '), text: c.innerText.slice(0, 600) })) }),
+  cueNow: () => runCue(lines.filter(said).length),
 };

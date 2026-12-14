@@ -27,7 +27,7 @@ const MUTE = process.env.MOCK_LIVE_MUTE === '1';   // take audio, never answer
 const MUTE_AFTER = Number(process.env.MOCK_LIVE_MUTE_AFTER || 0);   // …after this much audio
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 let tokens = 0, connections = 0;
-const stats = { tokens: 0, refines: 0, clips: 0, commits: 0, connections: [] };
+const stats = { tokens: 0, refines: 0, clips: 0, commits: 0, connections: [], cues: 0, research: 0, asks: 0, lastCue: null, lastAsk: null };
 
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/stats') { res.end(JSON.stringify(stats)); return; }
@@ -53,6 +53,22 @@ const server = http.createServer((req, res) => {
         return send(200, { ok: true, text: 'Clip of ' + secs + ' s' + (b.lang && b.lang !== 'en' ? ' in ' + b.lang : '') + '.', engine: 'gemini', model: 'mock' });
       }
       case 'notes': return send(200, { ok: true, notes: '## Summary\n- Mock notes.' });
+      /* Live insights: a card every call; every second one carries a
+         question asked of the user. */
+      case 'cue': {
+        stats.cues++;
+        stats.lastCue = { chars: String(b.transcript || '').length, me: b.me || '', given: String(b.given || '').split('\n').filter(Boolean).length, topics: b.topics || '' };
+        return send(200, { ok: true, cue: { topic: 'Workshop venue ' + stats.cues, points: ['Ask what the venue costs per day', 'Point ' + stats.cues + ': compare with Kandy'],
+          facts: [{ text: 'Budget is Rs. 25,000', at: '00:05' }], searches: ['Colombo workshop venue prices 2026', 'Kandy hotel conference rates'],
+          question: stats.cues % 2 === 0 ? { who: 'Them', text: 'What do you think about the venue?', at: '00:20' } : null, keywords: ['venue', 'Kandy'] } });
+      }
+      case 'research':
+        stats.research++;
+        return send(200, { ok: true, answer: 'Mock research for: ' + b.question + '\n• Day rates start at Rs. 40,000 (Example Board, 2026)', sources: [{ title: 'Example source', url: 'https://example.org/venues' }], searched: [b.question] });
+      case 'ask':
+        stats.asks++;
+        stats.lastAsk = { question: b.question, excerpts: (String(b.myNotes || '').match(/^\[\d+\]/gm) || []).length };
+        return send(200, { ok: true, answer: 'Mock answer to: ' + b.question + (stats.lastAsk.excerpts ? ' Last time you chose the Kandy venue [1].' : '') });
       default: return send(200, { ok: true });
     }
   });

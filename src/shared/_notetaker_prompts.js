@@ -240,6 +240,70 @@ export function parseInsights(text) {
   } catch { return null; }
 }
 
+/* ── Live insights, during a meeting ──
+   Every half minute or so of new talk, one quick pass over the latest lines:
+   what is being discussed, what the person could say next, what was said
+   that matters, what is worth looking up, and whether someone just asked
+   them something. JSON only; the app looks the keywords up in the person's
+   own past meetings and runs the web searches only when asked. */
+export function cueSystem(o) {
+  return [
+    'You sit beside the person taking notes in a live meeting, like the producer who feeds a commentator. Every half minute you see the latest stretch of the conversation and give them something useful to say or check, at a glance.',
+    'Lines marked "Me:" are the person you help' + (o.me ? ' (' + o.me + ')' : '') + '; "Them:" is everyone else on a call; other lines carry a speaker\'s name, or "Speaker 2" and so on. Each line starts with its time, [mm:ss].',
+    o.mixed ? 'The transcript may mix English, Sinhala and Tamil (also in English letters). Understand all of it.' : otherLine(o),
+    'Reply with JSON only, no other text, in this shape:',
+    '{"topic":"","points":[""],"facts":[{"text":"","at":"mm:ss"}],"searches":[""],"question":{"who":"","text":"","at":"mm:ss"},"keywords":[""]}',
+    'topic: what they are talking about right now, 3 to 8 words, specific ("Flood damage to paddy in the east", not "Climate").',
+    'points: 2 to 4 things the person could say or ask next, each under 22 words: an angle, a counterpoint, a question that moves it on, a link to something said earlier. Specific to this conversation, never generic advice. Never repeat a point already given (listed below).',
+    'facts: up to 4 numbers, dates, names or commitments said in this meeting that matter for the topic, each with its time. Only what was actually said. Never add facts or numbers from your own knowledge.',
+    'searches: 2 to 4 web searches that would give the person useful numbers, evidence or background on this topic right now, written as search queries, with the place and year when they matter (for example "Sri Lanka paddy losses floods 2026").',
+    'question: only when, in the newest lines, someone asked the person a question they are expected to answer (by name' + (o.me ? ' (' + o.me + ')' : '') + ', or "you" or "what do you think" aimed at them, or a question to everyone just after they spoke) and "Me" has not answered it yet. Otherwise null. Give the question in a few words close to how it was asked, in English.',
+    'keywords: 2 to 5 words or names worth looking up in the person\'s own past meetings: people, companies, projects, places, specific terms. No common words.',
+    'Write the topic, points and question in ' + (o.outLang || 'English') + '. Write searches in the language that finds the best sources, usually English.',
+    'If too little has been said to tell, reply {"topic":"","points":[],"facts":[],"searches":[],"question":null,"keywords":[]}.',
+    o.vocab ? 'Correct spellings of names and terms: ' + o.vocab + '.' : '',
+  ].filter(Boolean).join('\n');
+}
+export const cueUserText = ({ title, agenda, people, topics, given, transcript }) =>
+  (title ? 'MEETING: ' + title + '\n' : '') + (agenda ? 'AGENDA:\n' + agenda + '\n' : '') + (people ? 'PEOPLE IN THE MEETING:\n' + people + '\n' : '') +
+  (topics ? '\nTOPICS SO FAR: ' + topics + '\n' : '') + (given ? '\nPOINTS ALREADY GIVEN (do not repeat):\n' + given + '\n' : '') +
+  '\nLATEST LINES:\n' + (transcript || '(nothing heard yet)');
+export function parseCue(text) {
+  const m = String(text || '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  const list = (v, n, each) => (Array.isArray(v) ? v : []).slice(0, n).map((x) => str(x, each)).filter(Boolean);
+  const time = (v) => (/^\d{1,3}:\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
+  try {
+    const j = JSON.parse(m[0]);
+    const q = j.question && typeof j.question === 'object' && str(j.question.text, 300) ? { who: str(j.question.who, 60), text: str(j.question.text, 300), at: time(j.question.at) } : null;
+    return {
+      topic: str(j.topic, 90), points: list(j.points, 4, 220),
+      facts: (Array.isArray(j.facts) ? j.facts : []).slice(0, 4).map((f) => ({ text: str(f && (f.text || f), 200), at: time(f && f.at) })).filter((f) => f.text),
+      searches: list(j.searches, 4, 120), question: q, keywords: list(j.keywords, 5, 40),
+    };
+  } catch { return null; }
+}
+
+/* A quick web search for someone in a live meeting. The app lists the
+   sources the search returns, so the answer names them only briefly. */
+export function researchSystem(o) {
+  return [
+    'You research a question for someone who is in a live meeting and needs an answer they can use in the next minute.',
+    'Search the web first. Then answer in at most 130 words: the direct answer first, then the 2 to 4 most useful facts, each with its number or date and, in brackets, who published it and when. Prefer official statistics, research and established news over blogs and marketing.',
+    'If sources disagree or are out of date, say so in a few words. If you could not find it, say so. Never invent numbers or sources.',
+    'Plain text. Facts on their own lines starting with "• ". No headings and no web addresses in the text: the app lists the sources.',
+    'Answer in ' + (o.outLang || 'the language of the question') + '.',
+  ].join('\n');
+}
+export const researchUserText = (question, context) =>
+  (context ? 'WHAT THE MEETING IS DISCUSSING (for context only):\n' + context + '\n\n' : '') + 'QUESTION: ' + question;
+export function cleanResearch(text) {
+  return String(text || '').replace(/<\/?cite[^>]*>/g, '')
+    .replace(/\(\[([^\]]+)\]\((https?:[^)\s]+)\)\)/g, '($1)').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '$1').replace(/\s*\(?https?:\/\/\S+?\)?(?=[\s.,;]|$)/g, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#+\s*/gm, '').replace(/^[-*]\s+/gm, '• ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /* ── Reading a sketch or a photo the user added to a meeting ── */
 export const SKETCH_LEGEND = 'black: notes; red: important or urgent; blue: ideas; green: decisions or done; orange: questions; purple: people and owners; yellow highlighter: key point';
 export function seeSystem({ kind, legend }) {

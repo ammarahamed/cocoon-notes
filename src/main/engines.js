@@ -55,7 +55,7 @@ export async function cocoon(op, body, timeoutMs = 60_000) {
 /* ── Gemini (your key) ── */
 const busy = new Map();
 const dead = new Set();
-async function geminiGenerate(models, system, parts, { maxTokens = 4096, level = 'low', timeoutMs = 45_000 } = {}) {
+async function geminiGenerate(models, system, parts, { maxTokens = 4096, level = 'low', timeoutMs = 45_000, tools = null } = {}) {
   const key = await getKey('gemini');
   if (!key) throw new EngineError('Add your Gemini API key in Settings › Models.', 'no_key');
   const errs = [];
@@ -69,7 +69,7 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
         const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts }], generationConfig }),
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts }], generationConfig, ...(tools ? { tools } : {}) }),
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (res.status === 404) { dead.add(model); errs.push(model + ' 404'); break; }
@@ -83,7 +83,7 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
         const data = await res.json();
         const c = data.candidates && data.candidates[0];
         const text = ((c && c.content && c.content.parts) || []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('').trim();
-        if (text) return { text, model };
+        if (text) return { text, model, grounding: (c && c.groundingMetadata) || null };
         errs.push(model + ' empty'); break;
       } catch (e) {
         if (e instanceof EngineError) throw e;
@@ -194,13 +194,13 @@ async function claude(model, system, text, images, maxTokens) {
 
 /* One call for every writing engine. `fast` picks the quick model of each
    family for dictation, where a second matters more than depth. */
-async function write({ system, text, images, maxTokens = 4096, fast = false, mustSee = false }) {
+async function write({ system, text, images, maxTokens = 4096, fast = false, mustSee = false, engine = '' }) {
   const s = getSettings();
   if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_WRITE) {
     if (process.env.COCOON_NOTES_LOG_PROMPTS) console.log('[prompt] images=' + (images || []).length + ' ' + String(text).slice(0, 4000).replace(/\n/g, ' ⏎ '));
     return (await import('../../scripts/script-write.mjs')).write(process.env.COCOON_NOTES_WRITE, system);
   }
-  switch (s.write) {
+  switch (engine || s.write) {
     case 'claude':
       return claude(fast ? 'claude-haiku-5-5' : s.claudeModel, system, text, images, fast ? 2048 : Math.max(maxTokens, 8192));
     case 'gemini': {
@@ -225,7 +225,7 @@ async function write({ system, text, images, maxTokens = 4096, fast = false, mus
     case 'local':
       return chat(s.localBase, await getKey('local'), s.localModel, system, text, images, maxTokens, mustSee);
     default:
-      throw new EngineError('Unknown writing engine ' + s.write, 'bad_engine');
+      throw new EngineError('Unknown writing engine ' + (engine || s.write), 'bad_engine');
   }
 }
 
@@ -400,15 +400,168 @@ export async function polish({ text, style, script, appName, mode, selected }) {
 }
 
 /* ── questions about a meeting ── */
-export async function ask({ question, transcript, myNotes, images, lang, people }) {
+export async function ask({ question, transcript, myNotes, images, lang, people, engine = '' }) {
   const s = getSettings();
   const shots = s.includeShots ? (images || []).slice(-3) : [];
-  if (s.write === 'cocoon') {
+  engine = engine || s.write;
+  if (engine === 'cocoon') {
     const r = await cocoon('ask', { question, transcript, myNotes, images: shots, lang: lang || s.lang, vocab: s.vocab.slice(0, 300), people: people || '' }, 60_000);
     return r.answer;
   }
   const o = { ...langOpts(lang || s.lang), vocab: s.vocab, images: shots.length > 0 };
-  return P.cleanPolished(await write({ system: P.askSystem(o), text: P.askUserText(transcript, myNotes, question, people), images: shots, maxTokens: 1500 }));
+  return P.cleanPolished(await write({ system: P.askSystem(o), text: P.askUserText(transcript, myNotes, question, people), images: shots, maxTokens: 1500, engine }));
+}
+
+/* ── Live insights and web research ──
+   Insights can run on their own engine (Settings › Live insights), or on
+   the writing engine. The quick model of the family writes each live card;
+   web research and drafted replies use the full model. */
+export function insightsEngine() {
+  const s = getSettings();
+  return (s.assist && s.assist.engine) || s.write;
+}
+const WEB_ENGINES = ['cocoon', 'claude', 'gemini', 'openai', 'openrouter'];
+export const canSearch = (engine) => WEB_ENGINES.includes(engine || insightsEngine());
+
+export async function cue({ title, agenda, people, topics, given, transcript, lang, me }) {
+  const s = getSettings();
+  const engine = insightsEngine();
+  const quick = !s.assist || s.assist.quick !== false;
+  if (engine === 'cocoon') {
+    const r = await cocoon('cue', { title, agenda, people, topics, given, transcript, lang: lang || s.lang, me, notesLang: s.notesLang, vocab: s.vocab.slice(0, 300) }, 40_000);
+    return r.cue || null;
+  }
+  const o = { ...langOpts(lang || s.lang), me, vocab: s.vocab, outLang: P.NOTES_LANGS[s.notesLang] || 'English' };
+  const text = await write({ system: P.cueSystem(o), text: P.cueUserText({ title, agenda, people, topics, given, transcript }), maxTokens: 1200, fast: quick, engine });
+  return P.parseCue(text);
+}
+
+/* One quick web search, answered with its sources: [{ title, url }]. */
+export async function research({ question, context, lang }) {
+  const s = getSettings();
+  const engine = insightsEngine();
+  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_WRITE && engine !== 'cocoon') {
+    return { answer: (await import('../../scripts/script-write.mjs')).write(process.env.COCOON_NOTES_WRITE, 'research'), sources: [{ title: 'Example source', url: 'https://example.org/' }], searched: [question] };
+  }
+  const outLang = lang && P.NOTES_LANGS[lang] ? P.NOTES_LANGS[lang] : '';
+  const system = P.researchSystem({ outLang });
+  const text = P.researchUserText(String(question).slice(0, 400), String(context || '').slice(0, 1500));
+  const done = (answer, sources, searched) => {
+    const seen = new Set();
+    const list = (sources || []).filter((x) => x && /^https?:\/\//.test(x.url) && !seen.has(x.url) && seen.add(x.url))
+      .slice(0, 8).map((x) => ({ title: String(x.title || '').replace(/\s+/g, ' ').trim().slice(0, 140) || hostOf(x.url), url: x.url }));
+    return { answer: P.cleanResearch(answer), sources: list, searched: (searched || []).slice(0, 4) };
+  };
+  switch (engine) {
+    case 'cocoon': {
+      const r = await cocoon('research', { question, context, lang: lang || s.lang }, 60_000);
+      return done(r.answer, r.sources, r.searched);
+    }
+    case 'claude': return claudeResearch(s.claudeModel, system, text, done);
+    case 'gemini': {
+      const r = await geminiGenerate([s.geminiWrite, 'gemini-4-hydrogen', 'gemini-3.8-flash'], system, [{ text }], { maxTokens: 2048, tools: [{ google_search: {} }], timeoutMs: 50_000 });
+      const g = r.grounding || {};
+      return done(r.text, (g.groundingChunks || []).map((c) => c.web && { title: c.web.title, url: c.web.uri }), g.webSearchQueries);
+    }
+    case 'openai': {
+      const key = await getKey('openai');
+      if (!key) throw new EngineError('Add your OpenAI API key in Settings › Models.', 'no_key');
+      return responsesResearch('https://api.openai.com/v1', key, s.openaiModel, system, text, [{ type: 'web_search', search_context_size: 'low' }], {}, done);
+    }
+    case 'openrouter': {
+      const key = await getKey('openrouter');
+      if (!key) throw new EngineError('Add your OpenRouter key in Settings › Your own API keys.', 'no_key');
+      if (!s.openrouterModel) throw new EngineError('Choose an OpenRouter model in Models.', 'no_model');
+      try {
+        return await responsesResearch(OPENROUTER, key, s.openrouterModel, system, text, [{ type: 'openrouter:web_search', parameters: { max_results: 5, max_uses: 3 } }], OR_HEADERS, done);
+      } catch (e) {
+        if (e.code !== 'no_responses') throw e;
+        /* Older route: the web plugin on chat completions. */
+        const res = await fetch(OPENROUTER + '/chat/completions', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, ...OR_HEADERS },
+          body: JSON.stringify({ model: s.openrouterModel, max_tokens: 2048, plugins: [{ id: 'web', max_results: 5 }], messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
+          signal: AbortSignal.timeout(90_000),
+        }).catch(() => { throw new EngineError('Could not reach OpenRouter.', 'offline'); });
+        if (!res.ok) throw new EngineError('OpenRouter: ' + res.status + ' ' + (await res.text()).slice(0, 160), 'research_failed', res.status);
+        const m = ((await res.json()).choices || [])[0]?.message || {};
+        return done(String(m.content || '').replace(/<think>[\s\S]*?<\/think>/g, ''), (m.annotations || []).map((a) => a.url_citation || a));
+      }
+    }
+    default:
+      throw new EngineError('Web search needs Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter. Choose one for Live insights in Settings; your own notes and meetings still answer here.', 'no_web');
+  }
+}
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+
+/* Claude with its web search tool. A long search can pause the turn: send
+   it back unchanged and the server carries on. */
+async function claudeResearch(model, system, text, done) {
+  const apiKey = await getKey('anthropic');
+  if (!apiKey) throw new EngineError('Add your Claude API key in Settings › Models.', 'no_key');
+  const anthropic = new Anthropic({ apiKey });
+  const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3 }];
+  const messages = [{ role: 'user', content: text }];
+  const withFallback = /^claude-(opus|sonnet)-5-5/.test(model);
+  const sources = [], searched = [];
+  let msg, container = null;
+  try {
+    for (let turn = 0; turn < 4; turn++) {
+      const params = { model, max_tokens: 8192, system, tools, messages, output_config: { effort: 'low' }, ...(container ? { container } : {}) };
+      const stream = withFallback
+        ? anthropic.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+        : anthropic.messages.stream(params);
+      msg = await stream.finalMessage();
+      if (msg.container && msg.container.id) container = msg.container.id;
+      for (const b of msg.content) {
+        if (b.type === 'server_tool_use' && b.name === 'web_search' && b.input && b.input.query) searched.push(String(b.input.query));
+        if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) sources.push({ title: r.title, url: r.url, later: true });
+        if (b.type === 'text' && Array.isArray(b.citations)) for (const c of b.citations) if (c.url) sources.push({ title: c.title, url: c.url });
+      }
+      if (msg.stop_reason !== 'pause_turn') break;
+      messages.push({ role: 'assistant', content: msg.content });
+    }
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) throw new EngineError('Claude did not accept your API key.', 'bad_key', 401);
+    if (e instanceof Anthropic.RateLimitError) throw new EngineError('Claude is rate-limiting this key. Try again in a minute.', 'rate_limited', 429);
+    if (e instanceof Anthropic.APIError) throw new EngineError('Claude: ' + e.status + ' ' + e.message, 'claude_failed', e.status);
+    throw new EngineError('Could not reach Claude: ' + (e.message || e), 'offline');
+  }
+  if (msg.stop_reason === 'refusal') throw new EngineError('Claude declined this search.', 'refusal');
+  if (msg.stop_reason === 'pause_turn') throw new EngineError('The search took too long. Try a narrower question.', 'research_failed');
+  const answer = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  /* Cited sources first, then whatever else the search found. */
+  sources.sort((a, b) => (a.later ? 1 : 0) - (b.later ? 1 : 0));
+  return done(answer, sources, searched);
+}
+
+/* OpenAI's Responses API, which OpenRouter also speaks, with a search tool. */
+async function responsesResearch(base, key, model, system, text, tools, headers, done) {
+  let res;
+  try {
+    res = await fetch(base + '/responses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, ...headers },
+      body: JSON.stringify({ model, instructions: system, input: text, tools, max_output_tokens: 4000 }),
+      signal: AbortSignal.timeout(90_000),
+    });
+  } catch { throw new EngineError('Could not reach ' + base + '.', 'offline'); }
+  if (res.status === 404 || res.status === 405) throw new EngineError('No search route here.', 'no_responses', res.status);
+  if (res.status === 401) throw new EngineError('The API key was not accepted.', 'bad_key', 401);
+  if (!res.ok) throw new EngineError(model + ': ' + res.status + ' ' + (await res.text()).slice(0, 200), 'research_failed', res.status);
+  const data = await res.json();
+  let answer = '';
+  const sources = [], searched = [];
+  for (const it of data.output || []) {
+    if (it.type === 'web_search_call' && it.action) for (const q of [].concat(it.action.queries || it.action.query || [])) searched.push(String(q));
+    if (it.type !== 'message') continue;
+    for (const c of it.content || []) {
+      if (c.type !== 'output_text') continue;
+      answer += c.text || '';
+      for (const a of c.annotations || []) if (a.type === 'url_citation') sources.push({ title: a.title, url: a.url });
+    }
+  }
+  if (!answer && data.output_text) answer = data.output_text;
+  return done(answer.replace(/<think>[\s\S]*?<\/think>/g, ''), sources, searched);
 }
 
 /* ── who is speaking ──

@@ -78,6 +78,11 @@ const DEFAULTS = {
   /* After the notes: topics and talking points (AI), and personas of the
      people met. Talk time and turns are always counted, on the computer. */
   insights: { ai: true, personas: true, companies: true },
+  /* During a meeting: live insights in the panel. engine '' = the writing
+     engine; quick = the fast model of that family for the live cards;
+     autoWeb = search the web once for each new topic; name = how people
+     address you, so questions asked of you are noticed. */
+  assist: { live: true, quick: true, autoWeb: false, engine: '', name: '' },
   /* The user's own company: people there are their colleagues (People page). */
   myCompany: '',
   /* The sketch pad: what each colour means (the AI reads the sketch with it). */

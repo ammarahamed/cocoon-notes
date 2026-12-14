@@ -103,6 +103,7 @@ document.getElementById('startBtn').addEventListener('click', async () => {
 api.home.onNavigate((arg) => {
   if (!arg) return;
   if (arg.view === 'meeting') go('meeting', arg.id);
+  else if (arg.view === 'find-open') { if (arg.item) Find.open(arg.item); }
   else go(arg.view, arg);
   if (arg.message) toast(arg.message, true);
 });
@@ -987,12 +988,30 @@ async function settingsView(arg) {
     setrow('Offer to take notes when a Zoom call starts', 'A notification; nothing records until you say so.', toggle(S.detectMeetings, (v) => save({ detectMeetings: v }))),
     setrow('Screenshot when the shared screen changes', 'Slides and dashboards end up in the notes. Saved only in the meeting folder.', toggle(S.autoShots, (v) => save({ autoShots: v }))),
     setrow('Use screenshots when writing notes', 'They are sent to the writing model with the transcript.', toggle(S.includeShots, (v) => save({ includeShots: v }))),
-    setrow('Hide the panel from screen sharing', 'Others never see your notes, even when you share your whole screen.', toggle(S.hideFromShare, (v) => save({ hideFromShare: v }))),
+    setrow('Privacy mode', 'On: the meeting panel, the pill and the dictation bar stay out of screen shares, recordings and screenshots, even of your whole screen, so only you see your notes and insights. Off: they show like any other window. Either way, the app’s own screenshots of the call leave them out. Switch it any time with the eye in the panel.', toggle(S.hideFromShare, (v) => save({ hideFromShare: v }))),
     setrow('Keep the panel on top', '', toggle(S.panelPinned, (v) => save({ panelPinned: v }))),
     setrow('Panel side', '', select(S.panelSide, { right: 'Right', left: 'Left' }, (v) => save({ panelSide: v }))),
     h('label.field', { style: 'margin-top:10px' }, h('span', 'Consent message (copied from the panel, to paste in the meeting chat)'),
       h('textarea', { rows: 2, value: S.consentText, onchange: (e) => save({ consentText: e.target.value }) })),
     h('p.hint', 'Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
+
+  /* Live insights in the meeting panel */
+  const A = { live: true, quick: true, autoWeb: false, engine: '', name: '', ...(S.assist || {}) };
+  const saveA = (patch) => save({ assist: patch });
+  const WEB = ['cocoon', 'claude', 'gemini', 'openai', 'openrouter'];
+  const engineOpts = { '': 'Same as writing (' + ((WRITE[S.write] || {}).name || S.write).replace(/ \(your key\)$/, '') + ')' };
+  for (const [id, e] of Object.entries(WRITE)) engineOpts[id] = e.name + (WEB.includes(id) ? '' : ' (no web search)');
+  const webNote = h('p.hint', { style: 'margin:4px 0 0' });
+  const noteWeb = (eng) => { const e = eng || S.write; webNote.textContent = WEB.includes(e) ? 'Web search is on for this model. Each search counts against your plan or key.' : 'This model can’t search the web. Your meetings and the meeting itself still answer; choose Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter to research online.'; };
+  noteWeb(A.engine);
+  page.append(h('h2.section', 'Live insights'), h('div.card',
+    h('p.hint', { style: 'margin:0 0 8px' }, 'In the meeting panel’s Insights tab: the topic, things you could say, numbers that came up and what your past meetings say about it, about every half minute. When someone asks you a question, a draft answer appears, and Research it checks the web with sources. With Privacy mode on, nobody else sees it.'),
+    setrow('Show live insights during meetings', 'You can also switch them off in the panel.', toggle(A.live, (v) => saveA({ live: v }))),
+    setrow('Your name', 'How people address you, so questions asked of you are noticed.', h('input', { type: 'text', value: A.name, placeholder: 'e.g. Ammar', style: 'max-width:200px', onchange: (e) => saveA({ name: e.target.value.trim().slice(0, 60) }) })),
+    setrow('Model for insights', 'Uses the model you picked for that service in Models. A strong model gives better replies and research.', h('div', { style: 'display:grid;gap:4px;width:340px;max-width:100%' },
+      select(A.engine, engineOpts, (v) => { saveA({ engine: v }); noteWeb(v); }, { style: 'width:100%' }), webNote)),
+    setrow('Quick model for the live cards', 'Faster and cheaper (Haiku, Flash Lite, Luna). Replies and web research always use the full model.', toggle(A.quick, (v) => saveA({ quick: v }))),
+    setrow('Search the web for each new topic', 'One search per new topic, with sources, without asking. Off: only when you click Research it or a suggested search.', toggle(A.autoWeb, (v) => saveA({ autoWeb: v })))));
 
   /* The minimised pill */
   const D = () => ({ ...DEFAULT_DOCK, ...(S.dock || {}) });
