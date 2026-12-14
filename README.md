@@ -45,8 +45,16 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - After each meeting the app keeps a short note on how each person works, built only from what they said and did in meetings and only about work, and a list of facts (what they own, what they're working on). Edit or delete either; switch it off in Settings.
 - What's known about the people in a meeting helps the next meeting's notes and speaker names. Contact details are never sent to a model.
 
+**Find anything**
+- One search bar on Meetings and on the Map finds people, companies, meetings, decisions, updates, next steps, open questions, topics, your own notes and any word or "exact phrase" anyone said, as you type.
+- Results come grouped, with the words marked. Open one and the meeting opens on the right tab with the line in view: a quote jumps to the minute it was said.
+- Ask a question in plain words ("what happened with the venue?", "who is sponsoring?") and press Enter. The answer comes from your meetings, with numbered sources: each number opens the meeting, the moment and who said it.
+- Every result and answer can show its trace on the Map: the meetings, people and topics it rests on light up, linked, and the rest fades.
+- Searching never leaves the computer and stays quick with hundreds of meetings. Only asking a question uses the writing model (see Privacy).
+
 **A map of your meetings**
 - The Map shows how meetings, people and topics connect, Obsidian-style: drag, zoom, search, filter, and click anything for what it links to.
+- Find works on the Map too: typing lights up where things sit, Enter goes there, and a question draws its answer's trace on the map.
 - Each meeting also has its own mind map: the topics, who raised them, what each person said and what was decided.
 
 **Saved where you keep things**
@@ -212,7 +220,7 @@ npm run dist:win
 
 ```
 src/main/       Electron main process: windows, tray, hotkeys, model calls, meeting files,
-                and hf.js, which checks models added from Hugging Face
+                hf.js, which checks models added from Hugging Face, and find.js, the search
 src/preload.cjs The bridge the windows use (they never see an API key)
 src/renderer/   Home window, meeting panel, dictation pill, local speech engine
 src/mcp/        The read-only MCP server for AI agents (copied to the app's data folder)
@@ -232,6 +240,7 @@ build/          App and tray icons
 - Saving to Drive, iCloud, Dropbox or OneDrive writes into their folder on your computer; their own apps sync it. Webhooks get the meeting only if you add one.
 - The MCP server is read-only, only answers apps on this computer that start it, and is off by default. It refuses everything while switched off.
 - Cocoon Cloud is by request. Cocoon approves each email by hand, and removing access stops that copy of the app using Cocoon Cloud at once. No Cocoon key is in this repository or in the app.
+- Find searches on the device. Asking it a question sends only the passages that best match (at most 14, about 14,000 characters) to the writing model you chose: lines from meetings, notes, your notes on the Map, and for people only their name, role, company and facts. Emails, phone numbers and your notes on people never go.
 - Adding a model from Hugging Face asks huggingface.co about that model (its name and files) and nothing else: no meeting, key or account goes with it.
 - Long recordings are listened to on the device, so importing a two-hour file needs a few GB of free memory.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.

@@ -5,6 +5,7 @@ import * as More from './home-more.js';
 import * as Imports from './home-import.js';
 import * as Sketch from './home-sketch.js';
 import * as Pictures from './home-pictures.js';
+import * as Find from './home-find.js';
 import { followLook, brandEl, cocoonMark, logoUrl, ACCENTS, THEMES, FONTS, SIZES, DEFAULT_LOOK, DEFAULT_DOCK, validColour } from './look.js';
 const api = window.cocoon;
 const content = document.getElementById('content');
@@ -110,18 +111,44 @@ api.settings.onChange((s) => { S = s; renderChip(); showBrand(); });
 function showBrand() { const t = document.querySelector('.side-top'); t.innerHTML = ''; t.append(brandEl(S.look)); }
 
 /* ── Meetings ── */
-async function meetings() {
+async function meetings(arg) {
   const page = h('div.page');
   const ready = engineReady('hear', S.hear) && engineReady('write', S.write);
   const imp = Imports.meetingsBar(page);
+  /* Find: results as you type; Enter asks, and the answer shows its trace. */
+  const found = h('div.find-box.hidden');
+  const home = h('div');
+  const showFound = (on) => { found.classList.toggle('hidden', !on); home.classList.toggle('hidden', on); };
+  let asked = null;
+  const finder = Find.bar({
+    placeholder: 'Find anything: a name, a company, a phrase… or ask “what happened with the venue?”',
+    value: (arg && arg.q) || '',
+    onResults: (res, q) => {
+      found.innerHTML = '';
+      if (asked && asked.q === q.trim()) found.append(asked.el);
+      else found.append(h('button.find-ask', { onclick: () => ask(q.trim()) }, Find.isQuestion(q) ? [h('b', 'Ask: '), q.trim()] : [h('b', 'Sum up '), 'what your meetings say about “' + q.trim() + '”'], h('span.hint', ' · Enter')));
+      found.append(Find.results(res, { q }));
+      showFound(true);
+    },
+    onClear: () => { asked = null; found.innerHTML = ''; showFound(false); },
+    onAsk: (q) => ask(q),
+  });
+  function ask(q) {
+    asked = { q, el: Find.answer(q) };
+    found.querySelectorAll('.find-answer, .find-ask').forEach((x) => x.remove());
+    found.prepend(asked.el);
+    showFound(true);
+  }
   page.append(h('div.page-head', h('div.grow', h('h1', 'Meetings'), h('p', 'Every meeting is a folder of plain files on this computer. Drop a recording here to import it.')),
-    h('div.row', { style: 'gap:8px;align-items:center' }, imp.button, h('input.search', { type: 'search', placeholder: 'Search notes and transcripts', oninput: debounce((e) => fill(e.target.value), 250) }))));
-  page.append(imp.cards);
-  if (!ready) page.append(welcome());
-  page.append(More.statsStrip());
+    h('div.row', { style: 'gap:8px;align-items:center' }, imp.button)));
+  page.append(h('div.find-wrap', finder), found, home);
+  home.append(imp.cards);
+  if (!ready) home.append(welcome());
+  home.append(More.statsStrip());
   const list = h('div.list');
-  page.append(list);
+  home.append(list);
   content.append(page);
+  if (finder.value) finder.run();
   async function fill(q) {
     const items = await api.meetings.list(q);
     list.innerHTML = '';
@@ -191,7 +218,7 @@ async function detail(arg) {
       m.shots.length ? h('span.tag.violet', m.shots.length + ' screenshot' + (m.shots.length > 1 ? 's' : '')) : null,
       (m.sketches || []).length ? h('span.tag.violet', m.sketches.length + ' sketch' + (m.sketches.length > 1 ? 'es' : '')) : null,
       (m.photos || []).length ? h('span.tag.violet', m.photos.length + ' photo' + (m.photos.length > 1 ? 's' : '')) : null),
-    Imports.sourceLine(m));
+    Imports.sourceLine(m) || '');
   const tabs = h('div.subtabs');
   const body = h('div');
   let current = 'notes';
@@ -208,7 +235,26 @@ async function detail(arg) {
   for (const [t, label] of [['notes', 'Notes'], ['insights', 'Insights'], ['transcript', 'Transcript'], ['mine', 'My notes'], ['pictures', 'Pictures']]) tabs.append(h('button', { 'data-t': t, onclick: () => show(t) }, label));
   page.append(tabs, body);
   content.append(page);
-  show(arg && arg.tab === 'pictures' ? 'pictures' : 'notes');
+  const tabFor = arg && ['notes', 'insights', 'transcript', 'mine', 'pictures'].includes(arg.tab) ? arg.tab : 'notes';
+  show(tabFor);
+  /* Came from Find: bring the line into view and mark the words. */
+  if (arg && typeof arg === 'object' && (arg.hl || arg.t != null)) {
+    const pick = () => {
+      if (tabFor === 'transcript' && arg.t != null) {
+        const lines = [...body.querySelectorAll('.tline')];
+        const line = lines.filter((l) => Number(l.dataset.t) <= arg.t + 0.5).pop() || lines[0];
+        if (line) { line.classList.add('flash'); line.scrollIntoView({ block: 'center' }); }
+        Find.mark(line || body, arg.hl, { scroll: false });
+        Find.mark(body, arg.hl, { scroll: false });
+        return true;
+      }
+      return !!Find.mark(body, arg.hl);
+    };
+    /* Insights and pictures fill in a moment later. */
+    let tries = 0;
+    const again = () => { if (!page.isConnected || pick() || ++tries > 12) return; setTimeout(again, 150); };
+    requestAnimationFrame(again);
+  }
   /* Pictures being read, added or removed: redraw that tab. */
   const offPics = api.pictures.onChange(async (e) => {
     if (!page.isConnected) { offPics(); return; }
@@ -268,9 +314,10 @@ async function detail(arg) {
     const lines = m.transcript.split('\n').filter(Boolean);
     if (!lines.length) pre.append(h('p.hint', 'No transcript.'));
     for (const l of lines) {
-      const x = l.match(/^\[(\d+:\d+)\]\s+(Me|Them):\s?(.*)$/);
+      const x = l.match(/^\[(\d+):(\d{2})\]\s+([^:\n]{1,80}?):\s?(.*)$/);
       if (!x) { pre.append(l, '\n'); continue; }
-      pre.append(h('span.ts', x[1] + '  '), h('span.' + x[2].toLowerCase(), x[2] + ': '), x[3], '\n');
+      const who = x[3], cls = who === 'Me' ? 'me' : who === 'Them' ? 'them' : 'who';
+      pre.append(h('span.tline', { 'data-t': String(Number(x[1]) * 60 + Number(x[2])) }, h('span.ts', x[1] + ':' + x[2] + '  '), h('span.' + cls, who + ': '), x[4]), '\n');
     }
     return h('div', h('div.toolbar', h('button.btn.sm', { onclick: () => api.file.save({ name: fname('txt').replace('.txt', ' transcript.txt'), data: m.transcript, filters: [{ name: 'Text', extensions: ['txt'] }] }) }, 'Save transcript')), pre);
   }
@@ -1075,6 +1122,7 @@ async function settingsView(arg) {
   More.init({ api, h, toast, go: (v, a) => go(v, a), setrow, toggle, select, save, S: () => S, fmtDate, fmtDur, content });
   Sketch.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, save, content });
   Pictures.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content });
+  Find.init({ api, h, toast, go: (v, a) => go(v, a), debounce });
   Imports.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content, langSelect, templateSelect: (v) => templateSelect(v) });
   showBrand();
   renderChip();

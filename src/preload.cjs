@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('cocoon', {
   insights: { get: invoke('insights:get'), run: invoke('insights:run'), onChange: on('insights:changed') },
   stats: { dashboard: invoke('stats:dashboard'), onChange: on('stats:changed') },
   graph: { get: invoke('graph:get'), edit: invoke('graph:edit') },
+  find: { search: invoke('find:search'), answer: invoke('find:answer') },
   sync: { list: invoke('sync:list'), suggest: invoke('sync:suggest'), choose: invoke('sync:choose'), save: invoke('sync:save'), remove: invoke('sync:remove'), runAll: invoke('sync:runAll'), onDone: on('sync:done') },
   wellbeing: { glass: invoke('wellbeing:glass') },
   mcp: { info: invoke('mcp:info'), copy: invoke('mcp:copy') },

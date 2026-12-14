@@ -30,6 +30,7 @@ import * as mapedits from './mapedits.js';
 import * as recordings from './recordings.js';
 import * as live from './live.js';
 import * as hf from './hf.js';
+import * as find from './find.js';
 const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -837,6 +838,9 @@ ipcMain.handle('recording:dropWho', tryR(({ id }) => { recordings.dropWho(id); r
 ipcMain.handle('recording:reveal', tryR(({ id }) => { const f = recordings.copyPath(id); if (f) shell.showItemInFolder(f); else lib.reveal(id); return { ok: true }; }));
 ipcMain.handle('recording:types', () => ({ types: recordings.TYPES, max: recordings.MAX_BYTES }));
 ipcMain.handle('graph:get', (_, o) => mapedits.overlay(insights.graph(o || {}), o || {}));
+/* Find: searched on this computer; only answer() asks the writing model. */
+ipcMain.handle('find:search', async (_, o) => { try { return { ok: true, ...await find.search(String((o && o.q) || ''), { limit: Number(o && o.limit) || 6 }) }; } catch (e) { return { ok: false, message: e.message }; } });
+ipcMain.handle('find:answer', (_, o) => find.answer(String((o && o.q) || ''), o && o.question ? String(o.question) : ''));
 ipcMain.handle('graph:edit', (_, o) => { try { return mapedits.apply(o || {}); } catch (e) { return { ok: false, message: e.message }; } });
 
 /* ── People ── */

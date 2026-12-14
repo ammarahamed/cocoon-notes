@@ -3,6 +3,7 @@
  * insights, wellbeing and AI agents. home.js hands over its helpers with
  * init(); everything here builds text with h(), never HTML from a meeting.
  */
+import * as Find from './home-find.js';
 let X = null;
 export function init(ctx) { X = ctx; }
 const S = () => X.S();
@@ -80,10 +81,10 @@ function kindTag(p, mine) {
   return k ? h('span.tag.kind-' + k + (p.kind ? '' : '.auto'), { title: p.kind ? '' : 'From their company. Set it on their page.' }, REL[k]) : null;
 }
 
-export async function peopleView() {
+export async function peopleView(arg) {
   const { h, api, go, content, S, save } = X;
   const page = h('div.page');
-  const q = h('input.search', { type: 'search', placeholder: 'Search people or companies', oninput: () => fill() });
+  const q = h('input.search', { type: 'search', placeholder: 'Search people or companies', value: (arg && arg.q) || '', oninput: () => fill() });
   page.append(h('div.page-head', h('div.grow', h('h1', 'People'), h('p', 'Everyone from your meetings, with what Cocoon Notes has learnt about them. Kept on this computer.')),
     q, h('button.btn.primary.sm', { onclick: () => go('person', { add: true }) }, 'Add person')));
   let mine = String(S().myCompany || '').trim();
@@ -397,19 +398,70 @@ export async function mapView(arg) {
   const focus = arg && arg.focus;
   const scope = focus || 'all';
   const page = h('div.page.map-page');
-  const q = h('input.search', { type: 'search', placeholder: 'Find a name or topic', oninput: () => { draw(); },
-    /* Enter jumps to the best match and opens it. */
-    onkeydown: (e) => {
-      if (e.key !== 'Enter') return;
-      const t = q.value.trim().toLowerCase();
-      if (!t) return;
-      const hit = N.filter(visible).filter((n) => n.label.toLowerCase().includes(t))
-        .sort((a, b) => (b.label.toLowerCase() === t) - (a.label.toLowerCase() === t) || (a.kind === 'point') - (b.kind === 'point') || b.deg - a.deg)[0];
-      if (!hit) return;
-      sel = hit; showInfo(hit);
-      view.x = -hit.x * view.k - 120; view.y = -hit.y * view.k;
-      draw();
-    } });
+  /* Find on the map: what you type lights up where it sits, Enter goes
+     there, and a question is answered with its trace drawn on the map. */
+  let ready = false, trace = null, termLive = '', asked = null, lastRes = null;
+  const findPanel = h('div.map-find.hidden');
+  const q = Find.bar({
+    placeholder: 'Find or ask: a name, a company, “what happened with…”',
+    value: (arg && arg.q) || '',
+    onResults: (res, text) => showFind(res, text),
+    onClear: () => clearFind(),
+    onAsk: (text) => goFind(text),
+  });
+  q.addEventListener('input', () => { liveTerm(q.value); if (ready) draw(); });
+  function liveTerm(text) {
+    const t = String(text || '').trim().toLowerCase();
+    termLive = !t || Find.isQuestion(t) || t.split(/\s+/).length > 3 ? '' : t;
+    if (ready && termLive && !N.some((n) => n.label.toLowerCase().includes(termLive))) termLive = '';
+  }
+  const idsToNodes = (ids) => (ready ? [...new Set(ids || [])].map((id) => byId.get(id)).filter((n) => n && visible(n)) : []);
+  /* A result's own place: the person, the meeting, or the line's path. */
+  const own = (r) => (r.kind === 'person' || r.kind === 'meeting' ? (r.nodes || []).slice(0, 1) : r.nodes || []);
+  const topNodes = (res) => idsToNodes(res && res.ok ? res.groups.flatMap((g) => g.items.slice(0, 2).flatMap(own)) : []);
+  const answerOpts = () => ({ onPick: pickResult, onTrace: (x) => setTrace(idsToNodes(x.nodes), true), mapLabel: 'Light up the trace', onAnswer: (x) => { const ns = idsToNodes(x.nodes); if (ns.length) setTrace(ns, true); } });
+  function showFind(res, text, keep) {
+    lastRes = res;
+    findPanel.innerHTML = '';
+    findPanel.classList.remove('hidden');
+    findPanel.append(h('button.mi-close', { title: 'Close', onclick: () => { q.value = ''; clearFind(); } }, '×'), h('div.eyebrow', 'Find'));
+    if (asked && asked.q === text.trim()) findPanel.append(asked.el);
+    else if (Find.isQuestion(text)) findPanel.append(h('button.find-ask', { onclick: () => ask(text.trim()) }, h('b', 'Ask: '), text.trim(), h('span.hint', ' · Enter')));
+    findPanel.append(Find.results(res, { q: text, compact: true, onPick: pickResult, onTrace: Find.open, btn: 'Open' }));
+    if (!keep && !(asked && asked.q === text.trim())) setTrace(topNodes(res), false);
+  }
+  function clearFind() {
+    asked = null; trace = null; lastRes = null; termLive = '';
+    findPanel.innerHTML = ''; findPanel.classList.add('hidden');
+    if (ready) draw();
+  }
+  function ask(text) {
+    asked = { q: text, el: Find.answer(text, answerOpts()) };
+    findPanel.querySelectorAll('.find-answer, .find-ask').forEach((x) => x.remove());
+    findPanel.querySelector('.eyebrow').after(asked.el);
+  }
+  /* Enter: a question is asked; a name or a word takes you to it. */
+  async function goFind(text) {
+    if (Find.isQuestion(text)) { if (!lastRes) showFind(await api.find.search({ q: text }), text); ask(text); return; }
+    const res = lastRes || await api.find.search({ q: text });
+    if (!lastRes) showFind(res, text);
+    const ns = topNodes(res);
+    if (!ns.length) { toast('Nothing on the map matches that yet.'); return; }
+    sel = ns[0]; showInfo(sel);
+    setTrace(ns, true);
+  }
+  function pickResult(r) {
+    const ns = idsToNodes(r.nodes);
+    if (!ns.length) { toast('That isn’t on the map yet: open it instead.'); return; }
+    sel = idsToNodes(own(r))[0] || ns[0]; showInfo(sel);
+    setTrace(ns, true);
+  }
+  function setTrace(ns, fitIt) {
+    if (!ready) return;
+    trace = ns.length ? new Set(ns) : null;
+    if (fitIt && ns.length) fitTo(ns);
+    draw();
+  }
   const g = await api.graph.get(focus ? { focus } : {});
   const title = focus ? (g.nodes.find((n) => n.kind === 'meeting') || {}).label || 'Meeting' : '';
   page.append(h('div.page-head',
@@ -449,7 +501,7 @@ export async function mapView(arg) {
   const wrap = h('div.map-wrap');
   const canvas = h('canvas');
   const info = h('div.map-info.hidden');
-  wrap.append(canvas, info);
+  wrap.append(canvas, findPanel, info);
   page.append(h('div.map-bar', legend, h('div.grow'), tools), wrap);
   content.append(page);
   if (!g.nodes.length) {
@@ -470,6 +522,7 @@ export async function mapView(arg) {
   }
   relink();
   drawTools();
+  ready = true;
   const rad = (n) => n.kind === 'note' ? 6 : n.kind === 'meeting' ? 7 : n.kind === 'person' ? 5 + Math.min(9, Math.sqrt(n.deg) * 1.7) : n.kind === 'topic' ? 4.5 + Math.min(9, Math.sqrt(n.deg) * 1.7) : n.kind === 'decision' ? 5 : 3.5;
   let alpha = 1, view = { k: 1, x: 0, y: 0 }, hover = null, sel = null, drag = null, raf = 0;
   const visible = (n) => !hidden.has(n.kind);
@@ -521,19 +574,21 @@ export async function mapView(arg) {
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const term = q.value.trim().toLowerCase();
+    const term = termLive;
     const near = hover || sel;
     const lit = near ? nb.get(near) : null;
-    ctx.lineWidth = 1;
     for (const l of L) {
       if (!visible(l.s) || !visible(l.t)) continue;
       const [x1, y1] = toScreen(l.s), [x2, y2] = toScreen(l.t);
       const on = near && (l.s === near || l.t === near);
-      ctx.strokeStyle = on ? inkCol : lineCol;
-      ctx.globalAlpha = near && !on ? 0.25 : on ? 0.9 : 0.7;
+      const tr = trace && trace.has(l.s) && trace.has(l.t);
+      ctx.strokeStyle = on || tr ? inkCol : lineCol;
+      ctx.lineWidth = tr ? 2.4 : 1;
+      ctx.globalAlpha = tr ? 0.95 : near && !on ? 0.2 : on ? 0.9 : trace ? 0.16 : 0.7;
       ctx.setLineDash(l.user ? [5, 4] : []);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
+    ctx.lineWidth = 1;
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     ctx.font = '600 11.5px ' + (css.getPropertyValue('--font').trim() || 'sans-serif');
@@ -544,20 +599,22 @@ export async function mapView(arg) {
       const [x, y] = toScreen(n), r = rad(n) * Math.max(0.7, Math.min(1.6, view.k));
       if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
       const match = term && n.label.toLowerCase().includes(term);
-      const dim = near ? n !== near && !lit.has(n) : term && !match;
-      ctx.globalAlpha = dim ? 0.22 : 1;
+      const inTrace = trace && trace.has(n);
+      const dim = near ? n !== near && !lit.has(n) && !inTrace : trace ? !inTrace : term && !match;
+      if (inTrace) { ctx.globalAlpha = 0.2; ctx.fillStyle = col(n.kind); ctx.beginPath(); ctx.arc(x, y, r + 8, 0, Math.PI * 2); ctx.fill(); }
+      ctx.globalAlpha = dim ? 0.18 : 1;
       ctx.fillStyle = col(n.kind);
       ctx.beginPath();
       if (n.kind === 'note') ctx.roundRect(x - r, y - r, r * 2, r * 2, 3); else ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.lineWidth = n === sel || match ? 3 : 1.5; ctx.strokeStyle = n === sel || match ? inkCol : paperCol; ctx.stroke();
-      const show = focus || n.kind === 'note' || n === linking || n === near || (lit && lit.has(n)) || match || (n.kind !== 'point' && (n.deg >= 3 || view.k > 1.5)) || n.kind === 'meeting' && view.k > 1;
+      ctx.lineWidth = n === sel || match || inTrace ? 3 : 1.5; ctx.strokeStyle = n === sel || match || inTrace ? inkCol : paperCol; ctx.stroke();
+      const show = focus || n.kind === 'note' || n === linking || n === near || (lit && lit.has(n)) || match || inTrace || (n.kind !== 'point' && (n.deg >= 3 || view.k > 1.5)) || n.kind === 'meeting' && view.k > 1;
       if (show && !dim) labels.push([n, x, y, r]);
     }
     ctx.globalAlpha = 1;
     /* Labels: the one you're on first, then the best-connected; one that
        would sit on top of another is left out until you zoom in. */
-    const rank = (n) => (n === near ? 1e6 : 0) + (lit && lit.has(n) ? 1e5 : 0) + (term && n.label.toLowerCase().includes(term) ? 1e4 : 0) + ({ person: 300, topic: 200, meeting: 100, decision: 100 }[n.kind] || 0) + n.deg;
+    const rank = (n) => (n === near ? 1e6 : 0) + (lit && lit.has(n) ? 1e5 : 0) + (trace && trace.has(n) ? 5e4 : 0) + (term && n.label.toLowerCase().includes(term) ? 1e4 : 0) + ({ person: 300, topic: 200, meeting: 100, decision: 100 }[n.kind] || 0) + n.deg;
     labels.sort((a, b) => rank(b[0]) - rank(a[0]));
     const boxes = [];
     for (const [n, x, y, r] of labels) {
@@ -631,6 +688,7 @@ export async function mapView(arg) {
   const onKey = (e) => {
     if (!canvas.isConnected) { window.removeEventListener('keydown', onKey); return; }
     if (e.key === 'Escape' && linking) stopLink();
+    else if (e.key === 'Escape' && trace && document.activeElement !== q) { q.value = ''; clearFind(); }
   };
   window.addEventListener('keydown', onKey);
   canvas.addEventListener('pointerleave', () => { if (!down && hover) { hover = null; draw(); } });
@@ -684,6 +742,7 @@ export async function mapView(arg) {
     const [x, y] = toScreen(n), r = canvas.getBoundingClientRect(), k = (r.width || W) / W;
     return [r.left + x * k, r.top + y * k];
   };
+  canvas.traced = () => (trace ? [...trace].map((n) => n.label) : []);
   function closeBtn() { return h('button.mi-close', { title: 'Close', onclick: () => { sel = null; showInfo(null); draw(); } }, '×'); }
   const short = (t) => (t.length > 40 ? t.slice(0, 38) + '…' : t);
   function dropNode(n) {
@@ -764,6 +823,25 @@ export async function mapView(arg) {
     view.k = Math.max(0.2, k);
     view.x = -((x0 + x1) / 2) * view.k - 40; view.y = -((y0 + y1) / 2) * view.k;
   }
+  /* Bring the trace into view, clear of the panels, gliding there. */
+  function fitTo(ns) {
+    if (!ns.length || !W) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of ns) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+    const left = findPanel.classList.contains('hidden') ? 0 : findPanel.offsetWidth + 20;
+    const right = info.classList.contains('hidden') ? 0 : info.offsetWidth + 20;
+    const label = 130;   // names sit to the right of their dot
+    const k = Math.max(0.25, Math.min(1.6, (W - left - right - label - 60) / Math.max(1, x1 - x0), (H - 110) / Math.max(1, y1 - y0)));
+    const to = { k, x: -((x0 + x1) / 2) * k + (left - right - label) / 2, y: -((y0 + y1) / 2) * k };
+    const from = { ...view }, t0 = performance.now();
+    const step = (t) => {
+      const p = Math.min(1, (t - t0) / 380), e = 1 - Math.pow(1 - p, 3);
+      view.k = from.k + (to.k - from.k) * e; view.x = from.x + (to.x - from.x) * e; view.y = from.y + (to.y - from.y) * e;
+      draw();
+      if (p < 1 && canvas.isConnected) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
   new ResizeObserver(() => { const first = !W; size(); if (first) { fit(); draw(); } }).observe(wrap);
   size();
   /* Settle quietly first, so the map opens still rather than exploding in. */
@@ -772,6 +850,17 @@ export async function mapView(arg) {
   draw();
   loop();
   void raf;
+  /* Came from Find on Meetings: the same results, answer and trace. */
+  if (arg && (arg.trace || arg.q)) {
+    if (arg.q) {
+      liveTerm(arg.q);
+      if (arg.answer) asked = { q: arg.q.trim(), el: Find.answer(arg.q.trim(), { ...answerOpts(), given: arg.answer, onAnswer: null }) };
+      showFind(await api.find.search({ q: arg.q }), arg.q, !!arg.trace);
+    }
+    const ns = idsToNodes(arg.trace);
+    if (ns.length) { if (!arg.answer) { sel = ns[0]; showInfo(sel); } setTrace(ns, true); }
+    else if (arg.trace) toast('That isn’t on the map yet: its meeting has no topics or people to link.');
+  }
 }
 
 /* ── Settings ── */

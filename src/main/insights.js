@@ -184,7 +184,7 @@ export function dashboard() {
 }
 
 /* ── The map: meetings, people and topics, and how they connect ── */
-const topicKey = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\b(the|a|an|and|of|for|to|on|in)\b/g, '').replace(/\s+/g, ' ').trim();
+export const topicKey = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\b(the|a|an|and|of|for|to|on|in)\b/g, '').replace(/\s+/g, ' ').trim();
 export function graph({ focus } = {}) {
   const nodes = new Map(), links = [];
   const node = (id, kind, label, extra = {}) => { if (!nodes.has(id)) nodes.set(id, { id, kind, label, weight: 0, ...extra }); const n = nodes.get(id); n.weight += 1; return n; };

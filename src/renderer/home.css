@@ -408,3 +408,57 @@ ul.ins-list { margin-left: 20px; }
 .pic-text textarea.hidden, .pic-text .hidden { display: none; }
 .sk-bg { width: auto !important; flex: none; }
 .sk-wrap { margin: 0 auto; }
+
+/* ── Find ── */
+.find-wrap { margin: 0 0 16px; }
+input.find-input { width: 100%; max-width: none; box-sizing: border-box; font-size: 14.5px; padding: 11px 14px 11px 38px !important; border-radius: 12px !important;
+  background: var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l3.5 3.5'/%3E%3C/svg%3E") no-repeat 13px 50%; }
+.map-page .find-input { width: 380px; max-width: 42vw; }
+.find-box { display: grid; gap: 14px; margin-bottom: 20px; }
+.find-results { display: grid; gap: 16px; }
+.find-group .eyebrow { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--mute); }
+.find-n { font-weight: 600; letter-spacing: 0; color: var(--mute-2); }
+.find-list { display: grid; gap: 4px; }
+.find-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--white); cursor: pointer; }
+.find-row:hover { border-color: var(--line-2); background: var(--paper); }
+.find-ic { flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; font-weight: 800; background: var(--paper); color: var(--ink); border: 1px solid var(--line); }
+.find-ic[data-kind=person] { background: var(--green-soft); border-color: var(--green-line); color: var(--green-ink); }
+.find-ic[data-kind=company] { background: #eaf2ff; border-color: #c7dcff; color: #1f4fa8; }
+.find-ic[data-kind=meeting] { background: var(--ink); border-color: var(--ink); color: var(--white); }
+.find-ic[data-kind=decision], .find-ic[data-kind=update] { background: var(--red-soft); border-color: var(--red-line); color: var(--red-ink); }
+.find-ic[data-kind=action], .find-ic[data-kind=open] { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-ink); }
+.find-ic[data-kind=topic], .find-ic[data-kind=mapnote] { background: var(--violet-soft); border-color: var(--violet-line); color: var(--violet-ink); }
+.find-main { flex: 1; min-width: 0; }
+.find-t { font-weight: 700; font-size: 13.5px; display: flex; gap: 8px; align-items: baseline; }
+.find-when { font-weight: 500; font-size: 11.5px; color: var(--mute); margin-left: auto; white-space: nowrap; }
+.find-s { font-size: 13px; line-height: 1.45; color: var(--soft-ink, var(--ink)); margin-top: 2px; overflow-wrap: anywhere; }
+.find-s mark, .find-t mark, .fa-body mark { background: var(--green-soft); color: inherit; border-radius: 3px; padding: 0 1px; box-shadow: inset 0 -2px 0 var(--green-line); }
+.find-w { font-size: 11.5px; color: var(--mute); margin-top: 3px; }
+.find-count { font-size: 11px; font-weight: 700; color: var(--mute); margin-right: 6px; }
+.find-map { flex: none; align-self: center; border: 1.5px solid var(--line); background: var(--white); border-radius: 999px; font: inherit; font-size: 11.5px; font-weight: 600; padding: 3px 9px; color: var(--mute); cursor: pointer; }
+.find-map:hover { color: var(--ink); border-color: var(--ink); }
+.find-more { justify-self: start; margin-top: 6px; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--green-dark); cursor: pointer; padding: 2px 0; }
+.find-ask { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; text-align: left; border: 1.5px dashed var(--line-2); background: var(--paper); border-radius: 12px; padding: 11px 14px; font: inherit; font-size: 13.5px; color: var(--ink); cursor: pointer; }
+.find-ask:hover { border-color: var(--ink); }
+.find-answer { border: 1.5px solid var(--green-line); background: var(--white); border-radius: 14px; padding: 14px 16px; box-shadow: 0 6px 22px rgba(0,0,0,.05); }
+.fa-q { font-weight: 700; font-size: 15px; margin: 4px 0 8px; letter-spacing: -0.01em; }
+.fa-body { font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.fa-cite { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; margin: 0 1px; vertical-align: 2px; border: 0; border-radius: 5px; background: var(--ink); color: var(--white); font: inherit; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+.fa-cite:hover { background: var(--green-dark); }
+.fa-trace { margin-top: 12px; padding-top: 12px; border-top: 1.5px solid var(--line); display: grid; gap: 6px; }
+.fa-trace-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.fa-trace-head .eyebrow { color: var(--mute); }
+.fa-src { display: flex; align-items: flex-start; gap: 6px; }
+.fa-src .find-row { flex: 1; min-width: 0; }
+.fa-n { flex: none; margin-top: 11px; min-width: 17px; height: 17px; border-radius: 5px; background: var(--ink); color: var(--white); font-size: 10.5px; font-weight: 700; display: grid; place-items: center; }
+mark.find-hit { background: #fff3a6; color: inherit; border-radius: 3px; padding: 0 1px; }
+:root[data-theme=dark] mark.find-hit { background: #5a4f12; }
+:root[data-theme=dark] .find-ic[data-kind=company] { background: #16243d; border-color: #2a4170; color: #9cc0ff; }
+.transcript-view .who { font-weight: 700; color: var(--ink); }
+.transcript-view .tline.flash { background: var(--green-soft); border-radius: 4px; box-shadow: 0 0 0 3px var(--green-soft); animation: tflash 2.4s ease-out 1; }
+@keyframes tflash { 0% { background: var(--green-line); } 100% { background: var(--green-soft); } }
+.map-find { position: absolute; top: 12px; left: 12px; width: 310px; max-width: calc(50% - 30px); max-height: calc(100% - 24px); overflow-y: auto; background: var(--white); border: 1.5px solid var(--line-2); border-radius: 12px; padding: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.12); display: grid; gap: 10px; align-content: start; }
+.map-find .find-results { gap: 12px; }
+.map-find .find-row { padding: 7px 8px; }
+.map-find .find-answer { padding: 12px; box-shadow: none; }
+.map-find .fa-body { font-size: 13px; }
