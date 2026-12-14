@@ -421,7 +421,86 @@ export function insightsEngine() {
   return (s.assist && s.assist.engine) || s.write;
 }
 const WEB_ENGINES = ['cocoon', 'claude', 'gemini', 'openai', 'openrouter'];
-export const canSearch = (engine) => WEB_ENGINES.includes(engine || insightsEngine());
+/* Every model can now answer from the web: with a search key, or with the
+   free quick answers when it has no search of its own. */
+export const canSearch = () => true;
+
+/* ── Web search with the user's own key ──
+   The search runs first (about a second), then the insights model writes
+   from those results alone. Only the search words go to the search
+   service; the meeting goes only to the model. */
+export const SEARCH_KEYS = ['exa', 'tavily', 'firecrawl'];
+const SEARCH_NAME = { exa: 'Exa', tavily: 'Tavily', firecrawl: 'Firecrawl', duckduckgo: 'DuckDuckGo' };
+const SEARCH_MOCK = process.env.COCOON_NOTES_TEST === '1' ? String(process.env.COCOON_NOTES_SEARCH_MOCK || '').replace(/\/+$/, '') : '';
+const searchBase = (p, real) => (SEARCH_MOCK ? SEARCH_MOCK + '/web/' + p : real);
+
+/* Which search answers: { kind: 'key', provider, key } | { kind: 'model' } |
+   { kind: 'cloud' } (Cocoon's own fast search) | { kind: 'free' }. */
+export async function webPlan() {
+  const s = getSettings();
+  const want = (s.assist && s.assist.search) || 'auto';
+  const engine = insightsEngine();
+  if (SEARCH_KEYS.includes(want)) {
+    const key = await getKey(want);
+    if (!key) throw new EngineError('Add your ' + SEARCH_NAME[want] + ' key in Settings › Your own API keys, or pick another web search in Settings › Live insights.', 'no_key');
+    return { kind: 'key', provider: want, key };
+  }
+  if (want === 'duckduckgo') return { kind: 'free' };
+  if (want === 'auto') {
+    for (const p of SEARCH_KEYS) { const key = await getKey(p); if (key) return { kind: 'key', provider: p, key }; }
+  }
+  if (engine === 'cocoon') return { kind: 'cloud' };
+  if (WEB_ENGINES.includes(engine)) return { kind: 'model' };
+  return { kind: 'free' };
+}
+
+const clipText = (v, n) => String(v || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+function webItem(title, url, text, date) {
+  url = String(url || '');
+  if (!/^https:\/\//.test(url)) return null;
+  const t = clipText(text, 1200);
+  return t.length < 20 ? null : { title: clipText(title, 140) || hostOf(url), url, site: hostOf(url), date: String(date || '').slice(0, 10), text: t };
+}
+async function searchOne(provider, key, q) {
+  const timeout = AbortSignal.timeout(8000);
+  const post = (url, headers, body) => fetch(url, { method: 'POST', signal: timeout, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  let res;
+  try {
+    if (provider === 'exa') res = await post(searchBase('exa', 'https://api.exa.ai') + '/search', { 'x-api-key': key }, { query: q, type: 'auto', numResults: 5, contents: { text: { maxCharacters: 1500 } } });
+    else if (provider === 'tavily') res = await post(searchBase('tavily', 'https://api.tavily.com') + '/search', { Authorization: 'Bearer ' + key }, { query: q, search_depth: 'basic', max_results: 5, include_answer: false, include_raw_content: false, include_published_date: true });
+    else if (provider === 'firecrawl') res = await post(searchBase('firecrawl', 'https://api.firecrawl.dev') + '/v2/search', { Authorization: 'Bearer ' + key }, { query: q, limit: 5, sources: [{ type: 'web' }], highlights: true, timeout: 8000 });
+    else res = await fetch(searchBase('ddg', 'https://api.duckduckgo.com') + '/?' + new URLSearchParams({ q, format: 'json', no_html: '1', skip_disambig: '1', no_redirect: '1', t: 'cocoon-notes' }), { signal: timeout });
+  } catch {
+    throw new EngineError('Could not reach ' + SEARCH_NAME[provider] + '.', 'offline');
+  }
+  if (res.status === 401 || res.status === 403) throw new EngineError(SEARCH_NAME[provider] + ' did not accept your key. Check it in Settings › Your own API keys.', 'bad_key', res.status);
+  if (res.status === 402 || res.status === 429) throw new EngineError(SEARCH_NAME[provider] + ' says the key is out of credits or busy. Try again in a minute, or check your plan.', 'quota', res.status);
+  if (!res.ok) throw new EngineError(SEARCH_NAME[provider] + ': ' + res.status + ' ' + (await res.text()).slice(0, 140), 'research_failed', res.status);
+  const d = await res.json();
+  if (provider === 'exa') return (d.results || []).map((x) => webItem(x.title, x.url, x.text, x.publishedDate));
+  if (provider === 'tavily') return (d.results || []).map((x) => webItem(x.title, x.url, x.content, x.published_date));
+  if (provider === 'firecrawl') {
+    const list = Array.isArray(d.data) ? d.data : (d.data && d.data.web) || [];
+    return list.map((x) => webItem(x.title, x.url, [x.description, ...(Array.isArray(x.highlights) ? x.highlights : [])].filter(Boolean).join(' … '), x.date));
+  }
+  /* DuckDuckGo's free answers: an abstract, a direct answer or a
+     definition, and related topics. Short, but quick and keyless. */
+  const out = [webItem(d.Heading || d.AbstractSource, d.AbstractURL, d.AbstractText),
+    d.Answer ? webItem('Quick answer', 'https://duckduckgo.com/?q=' + encodeURIComponent(q), d.Answer) : null,
+    webItem(d.DefinitionSource || 'Definition', d.DefinitionURL, d.Definition)];
+  const topics = (d.Results || []).concat(...(d.RelatedTopics || []).map((t) => (t.Topics ? t.Topics : [t])));
+  for (const t of topics.slice(0, 6)) out.push(webItem(String(t.Text || '').split(' - ')[0], t.FirstURL, t.Text));
+  return out;
+}
+/* The question and the topic's own search at once, interleaved, best first. */
+async function searchAll(provider, key, queries) {
+  const lists = await Promise.allSettled(queries.slice(0, 2).map((q) => searchOne(provider, key, q)));
+  if (lists.every((x) => x.status === 'rejected')) throw lists[0].reason;
+  const got = lists.map((x) => (x.status === 'fulfilled' ? x.value.filter(Boolean) : []));
+  const out = [], seen = new Set();
+  for (let i = 0; i < 6; i++) for (const l of got) { const x = l[i]; if (x && !seen.has(x.url)) { seen.add(x.url); out.push(x); } }
+  return out.slice(0, 6);
+}
 
 export async function cue({ title, agenda, people, topics, given, transcript, lang, me }) {
   const s = getSettings();
@@ -437,10 +516,11 @@ export async function cue({ title, agenda, people, topics, given, transcript, la
 }
 
 /* One quick web search, answered with its sources: [{ title, url }]. */
-export async function research({ question, context, lang }) {
+export async function research({ question, context, lang, also }) {
   const s = getSettings();
   const engine = insightsEngine();
-  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_WRITE && engine !== 'cocoon') {
+  const plan = await webPlan();
+  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_WRITE && plan.kind === 'model') {
     return { answer: (await import('../../scripts/script-write.mjs')).write(process.env.COCOON_NOTES_WRITE, 'research'), sources: [{ title: 'Example source', url: 'https://example.org/' }], searched: [question] };
   }
   const outLang = lang && P.NOTES_LANGS[lang] ? P.NOTES_LANGS[lang] : '';
@@ -452,9 +532,28 @@ export async function research({ question, context, lang }) {
       .slice(0, 8).map((x) => ({ title: String(x.title || '').replace(/\s+/g, ' ').trim().slice(0, 140) || hostOf(x.url), url: x.url }));
     return { answer: P.cleanResearch(answer), sources: list, searched: (searched || []).slice(0, 4) };
   };
+  /* Search first, then write from the results. */
+  if (plan.kind === 'key' || plan.kind === 'free') {
+    const queries = [String(question).slice(0, 400), String(also || '').slice(0, 200)].filter(Boolean);
+    const found = await searchAll(plan.provider || 'duckduckgo', plan.key, queries);
+    if (!found.length) {
+      if (plan.kind === 'free' && WEB_ENGINES.includes(engine) && engine !== 'cocoon') { /* the model's own search, below */ }
+      else throw new EngineError(plan.kind === 'free'
+        ? 'No quick answer for that. Add an Exa, Tavily or Firecrawl key in Settings › Your own API keys for full web search.'
+        : 'The search found nothing for that. Try other words.', 'no_results');
+    } else {
+      if (engine === 'cocoon') {
+        const r = await cocoon('research', { question, context, lang: lang || s.lang, sources: found }, 40_000);
+        return done(r.answer, found, queries);
+      }
+      const quick = !s.assist || s.assist.quick !== false;
+      const answer = await write({ system: P.researchSystem({ outLang, fromSources: true }), text: text + '\n\n' + P.researchSourcesText(found), maxTokens: 1200, fast: quick, engine });
+      return done(answer, found, queries);
+    }
+  }
   switch (engine) {
     case 'cocoon': {
-      const r = await cocoon('research', { question, context, lang: lang || s.lang }, 60_000);
+      const r = await cocoon('research', { question, context, also, lang: lang || s.lang }, 60_000);
       return done(r.answer, r.sources, r.searched);
     }
     case 'claude': return claudeResearch(s.claudeModel, system, text, done);
@@ -645,6 +744,10 @@ export async function testKey(name) {
       const d = ((await r.json()) || {}).data || {};
       const left = d.limit_remaining != null ? ' $' + Number(d.limit_remaining).toFixed(2) + ' left on this key.' : '';
       return { ok: true, message: 'Works ✓' + left };
+    } else if (SEARCH_KEYS.includes(name)) {
+      /* One small search: the only way these services check a key. */
+      const n = (await searchOne(name, key, 'Colombo Sri Lanka')).filter(Boolean).length;
+      return { ok: true, message: 'Works ✓' + (n ? '' : ' (no results for the test search)') };
     } else if (name === 'custom') {
       const s = getSettings();
       const r = await fetch(safeBase(s.customBase) + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {} });

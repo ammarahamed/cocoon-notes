@@ -14,5 +14,6 @@ export function write(file, system) {
   if (/meeting notetaker/i.test(s)) return c.notes;
   if (/producer who feeds a commentator/.test(s)) return JSON.stringify(c.cue || { topic: 'Workshop venue', points: ['Ask about the cost per day'], facts: [], searches: ['Colombo venue prices 2026'], question: null, keywords: ['venue'] });
   if (s === 'research') return c.research || 'Mock web answer.\n• A fact (Example, 2026)';
+  if (/Use only the numbered web results/.test(s)) return c.researchFromSources || 'From the results.\n• Day rates are Rs. 40,000 (Example Board, 2026) [1]';
   return c.ask || 'OK';
 }

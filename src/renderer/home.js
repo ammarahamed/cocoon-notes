@@ -955,6 +955,9 @@ async function settingsView(arg) {
     ['openai', 'OpenAI', 'https://platform.openai.com/api-keys'],
     ['elevenlabs', 'ElevenLabs', 'https://elevenlabs.io/app/settings/api-keys'],
     ['openrouter', 'OpenRouter (hundreds of models)', 'https://openrouter.ai/settings/keys'],
+    ['exa', 'Exa (web search for Live insights)', 'https://dashboard.exa.ai/api-keys'],
+    ['tavily', 'Tavily (web search for Live insights)', 'https://app.tavily.com/home'],
+    ['firecrawl', 'Firecrawl (web search for Live insights)', 'https://www.firecrawl.dev/app/api-keys'],
     ['custom', 'Your OpenAI-compatible service', null],
     ['local', 'Local server key (optional)', null],
   ];
@@ -998,21 +1001,37 @@ async function settingsView(arg) {
     h('p.hint', 'Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
 
   /* Live insights in the meeting panel */
-  const A = { live: true, quick: true, autoWeb: false, engine: '', name: '', ...(S.assist || {}) };
+  const A = { live: true, quick: true, autoWeb: false, engine: '', name: '', search: 'auto', ...(S.assist || {}) };
   const saveA = (patch) => save({ assist: patch });
   const WEB = ['cocoon', 'claude', 'gemini', 'openai', 'openrouter'];
   const engineOpts = { '': 'Same as writing (' + ((WRITE[S.write] || {}).name || S.write).replace(/ \(your key\)$/, '') + ')' };
-  for (const [id, e] of Object.entries(WRITE)) engineOpts[id] = e.name + (WEB.includes(id) ? '' : ' (no web search)');
+  for (const [id, e] of Object.entries(WRITE)) engineOpts[id] = e.name;
+  /* Which search answers Research it, said in words. */
   const webNote = h('p.hint', { style: 'margin:4px 0 0' });
-  const noteWeb = (eng) => { const e = eng || S.write; webNote.textContent = WEB.includes(e) ? 'Web search is on for this model. Each search counts against your plan or key.' : 'This model can’t search the web. Your meetings and the meeting itself still answer; choose Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter to research online.'; };
-  noteWeb(A.engine);
+  const SNAME = { exa: 'Exa', tavily: 'Tavily', firecrawl: 'Firecrawl' };
+  const noteWeb = () => {
+    const e = A.engine || S.write, want = A.search || 'auto';
+    const saved = ['exa', 'tavily', 'firecrawl'].filter((k) => K[k]);
+    let t;
+    if (SNAME[want]) t = K[want] ? SNAME[want] + ' finds the pages, then the insights model writes the answer from them. Each search uses your ' + SNAME[want] + ' credits.' : 'Add your ' + SNAME[want] + ' key under Your own API keys, above, first.';
+    else if (want === 'duckduckgo') t = 'Free and needs no key, but only gives short facts and definitions. For numbers and news, add an Exa, Tavily or Firecrawl key.';
+    else if (want === 'auto' && saved.length) t = 'Using your ' + SNAME[saved[0]] + ' key: about a second to search, then the insights model writes the answer from the pages.';
+    else if (e === 'cocoon') t = 'Cocoon’s fast web search, included with Cocoon Cloud.';
+    else if (WEB.includes(e)) t = 'The model searches the web itself: thorough, but often 5 to 15 seconds. A search key (Exa, Tavily or Firecrawl) answers in a few seconds.';
+    else t = 'This model has no web search of its own, so it uses DuckDuckGo’s free quick answers. Add an Exa, Tavily or Firecrawl key for full web search.';
+    webNote.textContent = t;
+  };
+  noteWeb();
   page.append(h('h2.section', 'Live insights'), h('div.card',
     h('p.hint', { style: 'margin:0 0 8px' }, 'In the meeting panel’s Insights tab: the topic, things you could say, numbers that came up and what your past meetings say about it, about every half minute. When someone asks you a question, a draft answer appears, and Research it checks the web with sources. With Privacy mode on, nobody else sees it.'),
     setrow('Show live insights during meetings', 'You can also switch them off in the panel.', toggle(A.live, (v) => saveA({ live: v }))),
     setrow('Your name', 'How people address you, so questions asked of you are noticed.', h('input', { type: 'text', value: A.name, placeholder: 'e.g. Ammar', style: 'max-width:200px', onchange: (e) => saveA({ name: e.target.value.trim().slice(0, 60) }) })),
     setrow('Model for insights', 'Uses the model you picked for that service in Models. A strong model gives better replies and research.', h('div', { style: 'display:grid;gap:4px;width:340px;max-width:100%' },
-      select(A.engine, engineOpts, (v) => { saveA({ engine: v }); noteWeb(v); }, { style: 'width:100%' }), webNote)),
-    setrow('Quick model for the live cards', 'Faster and cheaper (Haiku, Flash Lite, Luna). Replies and web research always use the full model.', toggle(A.quick, (v) => saveA({ quick: v }))),
+      select(A.engine, engineOpts, (v) => { A.engine = v; saveA({ engine: v }); noteWeb(); }, { style: 'width:100%' }))),
+    setrow('Search the web with', 'For Research it and suggested searches. A search key is the fastest: it finds the pages in about a second and the model writes from them, citing each one.', h('div', { style: 'display:grid;gap:4px;width:340px;max-width:100%' },
+      select(A.search || 'auto', { auto: 'Automatic: your search key if you added one', model: 'The model’s own web search', exa: 'Exa (your key)', tavily: 'Tavily (your key)', firecrawl: 'Firecrawl (your key)', duckduckgo: 'DuckDuckGo (free, quick facts only)' },
+        (v) => { A.search = v; saveA({ search: v }); noteWeb(); }, { style: 'width:100%' }), webNote)),
+    setrow('Quick model for the live cards', 'Faster and cheaper (Haiku, Flash Lite, Luna) for the cards and for answers written from search results. Drafted replies use the full model.', toggle(A.quick, (v) => saveA({ quick: v }))),
     setrow('Search the web for each new topic', 'One search per new topic, with sources, without asking. Off: only when you click Research it or a suggested search.', toggle(A.autoWeb, (v) => saveA({ autoWeb: v })))));
 
   /* The minimised pill */

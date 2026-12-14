@@ -82,8 +82,9 @@ const DEFAULTS = {
   /* During a meeting: live insights in the panel. engine '' = the writing
      engine; quick = the fast model of that family for the live cards;
      autoWeb = search the web once for each new topic; name = how people
-     address you, so questions asked of you are noticed. */
-  assist: { live: true, quick: true, autoWeb: false, engine: '', name: '' },
+     address you, so questions asked of you are noticed; search = auto |
+     model | exa | tavily | firecrawl | duckduckgo (see engines.webPlan). */
+  assist: { live: true, quick: true, autoWeb: false, engine: '', name: '', search: 'auto' },
   /* The user's own company: people there are their colleagues (People page). */
   myCompany: '',
   /* The sketch pad: what each colour means (the AI reads the sketch with it). */
@@ -98,7 +99,7 @@ const DEFAULTS = {
   mcp: { enabled: false, contacts: false },
 };
 
-const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode', 'openrouter', 'custom'];
+const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode', 'openrouter', 'custom', 'exa', 'tavily', 'firecrawl'];
 
 let cache = null;
 const file = () => path.join(app.getPath('userData'), 'settings.json');

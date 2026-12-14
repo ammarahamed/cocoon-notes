@@ -288,16 +288,25 @@ export function parseCue(text) {
 /* A quick web search for someone in a live meeting. The app lists the
    sources the search returns, so the answer names them only briefly. */
 export function researchSystem(o) {
+  /* fromSources: the search already ran and its numbered results follow
+     the question, so the model writes from them alone, citing [n]. */
   return [
     'You research a question for someone who is in a live meeting and needs an answer they can use in the next minute.',
-    'Search the web first. Then answer in at most 130 words: the direct answer first, then the 2 to 4 most useful facts, each with its number or date and, in brackets, who published it and when. Prefer official statistics, research and established news over blogs and marketing.',
-    'If sources disagree or are out of date, say so in a few words. If you could not find it, say so. Never invent numbers or sources.',
+    o.fromSources
+      ? 'Use only the numbered web results below the question; they were searched for it just now. Answer in at most 130 words: the direct answer first, then the 2 to 4 most useful facts, each with its number or date, then in brackets who published it and when, and the result it came from, like (World Bank, 2026) [2]. Prefer official statistics, research and established news over blogs and marketing.'
+      : 'Search the web first. Then answer in at most 130 words: the direct answer first, then the 2 to 4 most useful facts, each with its number or date and, in brackets, who published it and when. Prefer official statistics, research and established news over blogs and marketing.',
+    o.fromSources
+      ? 'If the results disagree or are out of date, say so in a few words. If they do not answer the question, say so plainly in one line. Never invent numbers or sources, and never fill a gap from memory.'
+      : 'If sources disagree or are out of date, say so in a few words. If you could not find it, say so. Never invent numbers or sources.',
     'Plain text. Facts on their own lines starting with "• ". No headings and no web addresses in the text: the app lists the sources.',
     'Answer in ' + (o.outLang || 'the language of the question') + '.',
   ].join('\n');
 }
 export const researchUserText = (question, context) =>
   (context ? 'WHAT THE MEETING IS DISCUSSING (for context only):\n' + context + '\n\n' : '') + 'QUESTION: ' + question;
+/* [{ title, site, date, text }] → the numbered results block. */
+export const researchSourcesText = (sources) => 'WEB RESULTS (searched just now):\n' + (sources || []).map((x, i) =>
+  '[' + (i + 1) + '] ' + String(x.title || x.site || '').slice(0, 140) + (x.site ? ' (' + x.site + (x.date ? ', ' + x.date : '') + ')' : x.date ? ' (' + x.date + ')' : '') + '\n' + String(x.text || '').slice(0, 1500)).join('\n\n');
 export function cleanResearch(text) {
   return String(text || '').replace(/<\/?cite[^>]*>/g, '')
     .replace(/\(\[([^\]]+)\]\((https?:[^)\s]+)\)\)/g, '($1)').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '$1').replace(/\s*\(?https?:\/\/\S+?\)?(?=[\s.,;]|$)/g, '')

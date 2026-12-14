@@ -802,7 +802,7 @@ $('autoShots').addEventListener('change', () => api.settings.set({ autoShots: $(
    a question), the latest lines go to the main process (assist.js). Cards
    arrive newest on top; older ones fold to their topic. */
 const CHIPS = [...document.querySelectorAll('#chips button')].map((b) => b.textContent);
-const ins = { busy: false, at: 0, n: 0, lastQ: '', lastQAt: 0, topics: [], given: [], unseen: 0, backoff: 0, lastTopic: '' };
+const ins = { busy: false, at: 0, n: 0, lastQ: '', lastQAt: 0, topics: [], given: [], unseen: 0, backoff: 0, lastTopic: '', lastSearch: '' };
 const insOn = () => !settings || !settings.assist || settings.assist.live !== false;
 const insNorm = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -811,7 +811,7 @@ const partsSpan = (parts) => h('span', null, (parts || []).map(([t, hit]) => (hi
 const recentText = (n) => lines.filter(said).slice(-12).map((l) => whoOf(l) + ': ' + l.text).join('\n').slice(-n);
 
 function insReset() {
-  Object.assign(ins, { busy: false, at: 0, n: 0, lastQ: '', lastQAt: 0, topics: [], given: [], unseen: 0, backoff: 0, lastTopic: '' });
+  Object.assign(ins, { busy: false, at: 0, n: 0, lastQ: '', lastQAt: 0, topics: [], given: [], unseen: 0, backoff: 0, lastTopic: '', lastSearch: '' });
   for (const c of $('feed').querySelectorAll('.card-i')) c.remove();
   $('feedEmpty').classList.remove('hidden');
   $('insLive').checked = insOn();
@@ -855,18 +855,18 @@ function cueCard(c, t) {
   if (c.map && c.map.length) card.append(h('div', null, h('div.ci-sec', null, 'From your meetings'), mapList(c.map)));
   if (c.searches.length) {
     card.append(h('div', null, h('div.ci-sec', null, 'Look it up'),
-      h('div.ci-looks', null, c.searches.map((q) => h('button', { type: 'button', title: c.web ? 'Search the web for this, with sources' : 'Web search needs Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter for Live insights (Settings)', onclick: (e) => { e.stopPropagation(); webInto(card, q); } }, q)))));
+      h('div.ci-looks', null, c.searches.map((q) => h('button', { type: 'button', title: 'Search the web for this, with sources', onclick: (e) => { e.stopPropagation(); webInto(card, q); } }, q)))));
   }
   card.addEventListener('click', (e) => { if (card.classList.contains('small') && !e.target.closest('button,a')) { card.classList.remove('small'); card.classList.add('kept'); } });
   return card;
 }
 
 /* A web search, answered under the card it came from. */
-async function webInto(card, q, context) {
+async function webInto(card, q, context, also) {
   const box = h('div.ci-web', null, h('div.ci-sec', null, 'Web · ' + q), h('div.ci-answer.hint', null, h('span.spin'), ' Searching the web…'));
   card.classList.remove('small');
   card.append(box);
-  const r = await api.assist.research({ question: q, context: context != null ? context : recentText(1200), lang: settings.notesLang });
+  const r = await api.assist.research({ question: q, context: context != null ? context : recentText(1200), lang: settings.notesLang, also: also || '' });
   const a = box.querySelector('.ci-answer');
   a.classList.remove('hint');
   a.textContent = r.ok ? (r.answer || 'No answer came back. Try other words.') : (r.message || 'The search didn’t work.');
@@ -880,7 +880,7 @@ async function webInto(card, q, context) {
 }
 
 /* An answer from this meeting and your past ones, with Research it below. */
-function fillAnswer(card, r, q, web = true) {
+function fillAnswer(card, r, q, web = true, also = '') {
   const a = card.querySelector('.ci-answer');
   a.classList.remove('hint');
   a.textContent = r.ok ? (r.answer || 'No answer came back.') : (r.message || 'Couldn’t answer that.');
@@ -890,7 +890,7 @@ function fillAnswer(card, r, q, web = true) {
   card.append(h('div.ci-acts', null, h('button.btn.sm', {
     type: 'button', disabled: can ? null : true,
     title: can ? 'Search the web for this, with sources' : 'Web search needs Cocoon Cloud, Claude, Gemini, OpenAI or OpenRouter for Live insights (Settings)',
-    onclick: (e) => { e.currentTarget.parentElement.remove(); webInto(card, q); },
+    onclick: (e) => { e.currentTarget.parentElement.remove(); webInto(card, q, undefined, also); },
   }, '⌕ Research it on the web')));
 }
 
@@ -900,8 +900,9 @@ async function questionCard(q) {
   const card = h('div.card-i.fresh.mine-q', null, h('div.ci-head', null, h('b', null, who + ' asked you'), h('span.ci-time', null, q.at || mmss(elapsed()))),
     h('div.ci-q', null, '“' + q.text + '”'), h('div.ci-answer.hint', null, h('span.spin'), ' Drafting an answer from this meeting and your past ones…'));
   feedAdd(card);
+  const also = ins.lastSearch;   // the topic's own search runs beside the question
   const r = await api.assist.reply({ id: M.id, question: q.text, who, transcript: liveTranscript(), mode: 'reply' });
-  fillAnswer(card, r, q.text);
+  fillAnswer(card, r, q.text, true, also);
 }
 
 /* Your own question, from the bar or a chip. Chips ask this meeting only. */
@@ -959,6 +960,7 @@ async function runCue(n) {
     if (isNew) ins.topics.push(c.topic);
     if (isNew && settings.assist && settings.assist.autoWeb && c.web && c.searches[0]) webInto(card, c.searches[0]);
     if (c.topic) ins.lastTopic = c.topic;
+    if (c.searches[0]) ins.lastSearch = c.searches[0];
     for (const p of c.points) if (!ins.given.includes(p)) ins.given.push(p);
     ins.given = ins.given.slice(-12); ins.topics = ins.topics.slice(-12);
   }

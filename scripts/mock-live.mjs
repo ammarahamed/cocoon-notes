@@ -27,7 +27,7 @@ const MUTE = process.env.MOCK_LIVE_MUTE === '1';   // take audio, never answer
 const MUTE_AFTER = Number(process.env.MOCK_LIVE_MUTE_AFTER || 0);   // …after this much audio
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 let tokens = 0, connections = 0;
-const stats = { tokens: 0, refines: 0, clips: 0, commits: 0, connections: [], cues: 0, research: 0, asks: 0, lastCue: null, lastAsk: null };
+const stats = { tokens: 0, refines: 0, clips: 0, commits: 0, connections: [], cues: 0, research: 0, asks: 0, lastCue: null, lastAsk: null, web: [], lastResearch: null };
 
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/stats') { res.end(JSON.stringify(stats)); return; }
@@ -37,6 +37,19 @@ const server = http.createServer((req, res) => {
     let b = {};
     try { b = JSON.parse(body || '{}'); } catch { /* empty */ }
     const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    /* Stand-ins for the web search services (COCOON_NOTES_SEARCH_MOCK). */
+    const web = req.url.match(/^\/web\/(exa|tavily|firecrawl|ddg)\//);
+    if (web) {
+      const p = web[1], q = p === 'ddg' ? new URL(req.url, 'http://x').searchParams.get('q') : b.query;
+      const auth = req.headers['x-api-key'] || req.headers.authorization || '';
+      stats.web.push({ p, auth: auth ? auth.replace(/[A-Za-z0-9]{4}$/, '****') : '', q });
+      if (/bad/.test(auth)) return send(401, { error: 'invalid key' });
+      const text = 'Workshop venues in Kandy charge Rs. 40,000 a day with lunch in 2026, ' + p + ' says, for the query ' + q + '.';
+      if (p === 'exa') return send(200, { results: [{ title: 'Exa result: ' + q, url: 'https://venues.example.lk/' + p + '/1', publishedDate: '2026-11-01', text }, { title: 'Second', url: 'https://news.example.lk/2', text: text + ' More.' }] });
+      if (p === 'tavily') return send(200, { results: [{ title: 'Tavily result: ' + q, url: 'https://venues.example.lk/' + p + '/1', content: text, score: 0.9 }] });
+      if (p === 'firecrawl') return send(200, { success: true, data: { web: [{ title: 'Firecrawl result: ' + q, url: 'https://venues.example.lk/' + p + '/1', description: text }] } });
+      return send(200, /nothing/.test(q) ? { AbstractText: '', RelatedTopics: [] } : { Heading: 'Kandy', AbstractText: text, AbstractURL: 'https://en.wikipedia.org/wiki/Kandy', AbstractSource: 'Wikipedia', RelatedTopics: [{ Text: 'Kandy Lake - a lake in Kandy', FirstURL: 'https://duckduckgo.com/Kandy_Lake' }] });
+    }
     log('op', b.op, b.purpose || '');
     switch (b.op) {
       case 'verify': return send(200, { ok: true, remaining: 40 });
@@ -64,6 +77,7 @@ const server = http.createServer((req, res) => {
       }
       case 'research':
         stats.research++;
+        stats.lastResearch = { question: b.question, also: b.also || '', sources: Array.isArray(b.sources) ? b.sources.length : 0 };
         return send(200, { ok: true, answer: 'Mock research for: ' + b.question + '\n• Day rates start at Rs. 40,000 (Example Board, 2026)', sources: [{ title: 'Example source', url: 'https://example.org/venues' }], searched: [b.question] });
       case 'ask':
         stats.asks++;

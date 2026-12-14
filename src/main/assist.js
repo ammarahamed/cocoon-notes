@@ -79,11 +79,11 @@ export async function reply({ id, question, who, transcript, mode, lang }) {
 }
 
 /* A quick web search, with its sources. */
-export async function research({ question, context, lang }) {
+export async function research({ question, context, lang, also }) {
   const q = String(question || '').trim();
   if (!q) return { ok: false, message: 'Type what to look up.' };
   try {
-    return { ok: true, ...await engines.research({ question: q, context: clip(context, 1500), lang }) };
+    return { ok: true, ...await engines.research({ question: q, context: clip(context, 1500), lang, also: clip(also, 200) }) };
   } catch (e) {
     return { ok: false, error: e.code, message: e.message };
   }
