@@ -185,3 +185,22 @@ body { overflow: hidden; background: var(--white); }
 
 /* Privacy mode off: the eye turns amber, so it is never forgotten. */
 #privacyBtn.showing { color: #b45309; background: #fef3c7; }
+
+/* ── Transcript or Just record ── */
+.viewbar { display: flex; justify-content: center; padding: 8px 14px 2px; }
+.seg { display: inline-flex; background: var(--paper); border: 1.5px solid var(--line); border-radius: 999px; padding: 2px; }
+.seg button { border: 0; background: none; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; color: var(--mute); }
+.seg button.on { background: var(--white); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.quiet-view { display: none; flex: 1; min-height: 0; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; padding: 20px 28px; color: var(--mute); }
+.quiet-view b { color: var(--ink); font-size: 15px; }
+.quiet-view p { margin: 0; font-size: 13px; line-height: 1.5; max-width: 280px; }
+.quiet-dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--red-soft); }
+.quiet-dot i { width: 14px; height: 14px; border-radius: 50%; background: var(--red); animation: qpulse 1.6s ease-in-out infinite; }
+body.q-paused .quiet-dot { background: var(--paper); }
+body.q-paused .quiet-dot i { background: var(--mute-2); animation: none; }
+@keyframes qpulse { 50% { transform: scale(.7); opacity: .6; } }
+body.quiet .quiet-view { display: flex; }
+body.quiet .live .twrap, body.quiet #whoBar { display: none !important; }
+body.quiet .tabs [data-tab=ask] { display: none; }
+body.quiet .live .pad { flex: 0 0 auto; }
+body.quiet .live .pad textarea { height: calc(34vh / var(--zoom, 1)); }

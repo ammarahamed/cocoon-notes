@@ -48,6 +48,7 @@ let baseTranscript = '';        // lines saved before this panel opened (a reloa
 let liveOn = false;             // words as people speak (live.js); clips otherwise
 let liveBusy = 0;               // live lines still waiting to know who said them
 let refineQ = [], refining = 0, refineOff = false;   // second hearing of live lines
+let view = 'transcript';         // 'quiet': Just record, nothing to read until the meeting ends
 
 /* tiny element helper: h('button.btn.sm', { onclick }, 'Text', child) */
 function h(sel, attrs, ...kids) {
@@ -78,6 +79,7 @@ const elapsed = () => {
 
 /* ── tabs ── */
 function tab(name) {
+  if (name === 'ask' && quietNow()) return;
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === name);
   for (const p of document.querySelectorAll('.tab')) p.classList.toggle('on', p.dataset.pane === name);
   if (name === 'ask') { $('askInput').focus(); ins.unseen = 0; showUnseen(); }
@@ -89,6 +91,7 @@ async function begin(meeting) {
   if (M && M.id === meeting.id) return;
   M = meeting;
   settings = await api.settings.get();
+  view = settings.meetingView === 'quiet' ? 'quiet' : 'transcript';
   insReset();
   $('title').value = M.title || '';
   $('lang').value = M.lang || settings.lang;
@@ -621,8 +624,42 @@ function setStatus() {
   $('stopBtn').classList.toggle('hidden', state === 'done');
   $('pauseBtn').classList.toggle('hidden', state === 'done');
   $('foot').classList.toggle('hidden', state === 'done');
+  showView();
   dockPush();
 }
+
+/* ── Transcript or Just record ──
+   Just record hides the lines, the speaker questions and the live cards
+   while the meeting runs: it keeps hearing and naming voices as usual,
+   and everything shows once the meeting ends. */
+const quietNow = () => view === 'quiet' && state !== 'done' && state !== 'ending';
+function showView() {
+  const q = quietNow();
+  document.body.classList.toggle('quiet', q);
+  document.body.classList.toggle('q-paused', state === 'paused');
+  for (const b of $('viewSeg').children) { const on = b.dataset.v === view; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }
+  $('viewSeg').parentElement.classList.toggle('hidden', state === 'done' || state === 'ending');
+  if (q && $('tabs').querySelector('[data-tab=ask]').classList.contains('on')) tab('live');
+  quietCount();
+}
+function quietCount() {
+  if (!quietNow()) return;
+  const n = lines.filter(said).length;
+  $('quietHead').textContent = state === 'paused' ? 'Paused' : 'Recording';
+  $('quietCount').textContent = n ? n + (n === 1 ? ' line' : ' lines') + ' heard so far' : 'Listening…';
+}
+setInterval(quietCount, 2000);
+$('viewSeg').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.dataset.v === view) return;
+  view = b.dataset.v;
+  showView();
+  dockPush();
+  if (view === 'transcript') { follow = true; scroll(); }
+  settings.meetingView = view;
+  await api.settings.set({ meetingView: view });
+  toast(view === 'quiet' ? 'Just recording. Everything shows when you stop.' : 'Showing the transcript');
+});
 
 /* ── controls ── */
 $('pauseBtn').addEventListener('click', () => {
@@ -886,7 +923,7 @@ $('askForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $
 /* When to look again: three new lines and 25 s, a question from someone
    else after 8 s, or any new line after 90 s. */
 function insTick() {
-  if (!M || state !== 'live' || !insOn() || ins.busy || Date.now() < ins.backoff) return;
+  if (!M || state !== 'live' || !insOn() || quietNow() || ins.busy || Date.now() < ins.backoff) return;
   const heard = lines.filter(said);
   const n = heard.length;
   if (!n || heard.reduce((a, l) => a + l.text.length, 0) < 160) return;
@@ -1370,6 +1407,7 @@ function dockState() {
     prompt = { kind: b.kind, voice: room.resolve(b.voice), label: room.label(b.voice), name: b.name || '', was: b.was || '', why: b.why || '' };
     if (b.kind === 'who') { prompt.quote = v.last ? v.last.slice(0, 90) + (v.last.length > 90 ? '…' : '') : ''; prompt.choices = nameChoices(b.voice).slice(0, 6); }
   }
+  if (quietNow()) return { title: (M && M.title) || $('title').value.trim() || '', state, elapsed: elapsed(), at: Date.now(), lines: [], prompt: null, quiet: true };
   return {
     title: (M && M.title) || $('title').value.trim() || '', state, elapsed: elapsed(), at: Date.now(),
     lines: recent.map((l) => ({ who: whoOf(l), c: l.voice && !['Me', 'Them', 'Room'].includes(whoOf(l)) ? colour(l.voice) : '', text: l.text.length > 160 ? l.text.slice(0, 160) + '…' : l.text, now: l === last && elapsed() - l.t < 25 })),
@@ -1430,7 +1468,7 @@ api.meeting.onBegin((m) => begin(m));
   followLook(api, s.look);
   showBrand(s.look);
   showPrivacy(s.hideFromShare);
-  api.settings.onChange((x) => { showBrand(x.look); showPrivacy(x.hideFromShare); if (settings) { settings.assist = x.assist; $('insLive').checked = insOn(); $('insWeb').checked = !!(x.assist && x.assist.autoWeb); } });
+  api.settings.onChange((x) => { showBrand(x.look); showPrivacy(x.hideFromShare); if (settings && M && x.meetingView && x.meetingView !== view) { settings.meetingView = view = x.meetingView === 'quiet' ? 'quiet' : 'transcript'; showView(); dockPush(); } if (settings) { settings.assist = x.assist; $('insLive').checked = insOn(); $('insWeb').checked = !!(x.assist && x.assist.autoWeb); } });
   setDocked(await api.dock.status());
   const cur = await api.meeting.current();
   if (cur) begin(cur);
@@ -1453,4 +1491,5 @@ window.__notes = {
   insights: () => ({ busy: ins.busy, n: ins.n, topics: ins.topics, unseen: ins.unseen, state: $('insState').textContent,
     cards: [...$('feed').querySelectorAll('.card-i')].map((c) => ({ kind: [...c.classList].filter((k) => !['card-i', 'fresh'].includes(k)).join(' '), text: c.innerText.slice(0, 600) })) }),
   cueNow: () => runCue(lines.filter(said).length),
+  view: () => ({ view, quiet: document.body.classList.contains('quiet'), count: $('quietCount').textContent, dock: dockState() }),
 };

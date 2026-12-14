@@ -43,6 +43,18 @@
 
     <!-- LIVE -->
     <section class="tab live on" data-pane="live">
+      <div class="viewbar">
+        <div class="seg" id="viewSeg" role="radiogroup" aria-label="What to show while the meeting runs">
+          <button type="button" data-v="transcript" role="radio" title="See every line as people speak">Transcript</button>
+          <button type="button" data-v="quiet" role="radio" title="Nothing to read while you talk: it keeps recording, and the transcript, notes and insights appear when you stop">Just record</button>
+        </div>
+      </div>
+      <div class="quiet-view" id="quietView">
+        <div class="quiet-dot"><i></i></div>
+        <b id="quietHead">Recording</b>
+        <p>Nothing to read while you talk. The transcript, notes and insights appear when you stop.</p>
+        <span class="hint" id="quietCount"></span>
+      </div>
       <div class="twrap">
       <div class="transcript" id="transcript">
         <div class="empty" id="empty">

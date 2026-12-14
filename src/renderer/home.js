@@ -988,6 +988,8 @@ async function settingsView(arg) {
     setrow('Offer to take notes when a Zoom call starts', 'A notification; nothing records until you say so.', toggle(S.detectMeetings, (v) => save({ detectMeetings: v }))),
     setrow('Screenshot when the shared screen changes', 'Slides and dashboards end up in the notes. Saved only in the meeting folder.', toggle(S.autoShots, (v) => save({ autoShots: v }))),
     setrow('Use screenshots when writing notes', 'They are sent to the writing model with the transcript.', toggle(S.includeShots, (v) => save({ includeShots: v }))),
+    setrow('While a meeting runs, show', 'Just record: no lines, questions or insight cards while you talk, only that it’s recording, like a plain recorder. The transcript, notes and insights appear when you stop. Switch any time at the top of the panel.',
+      select(S.meetingView || 'transcript', { transcript: 'The transcript, as people speak', quiet: 'Just record: results when it ends' }, (v) => save({ meetingView: v }))),
     setrow('Privacy mode', 'On: the meeting panel, the pill and the dictation bar stay out of screen shares, recordings and screenshots, even of your whole screen, so only you see your notes and insights. Off: they show like any other window. Either way, the app’s own screenshots of the call leave them out. Switch it any time with the eye in the panel.', toggle(S.hideFromShare, (v) => save({ hideFromShare: v }))),
     setrow('Keep the panel on top', '', toggle(S.panelPinned, (v) => save({ panelPinned: v }))),
     setrow('Panel side', '', select(S.panelSide, { right: 'Right', left: 'Left' }, (v) => save({ panelSide: v }))),

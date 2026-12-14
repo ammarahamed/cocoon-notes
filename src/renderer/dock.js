@@ -105,7 +105,7 @@ function promptEl(p) {
 function linesEl() {
   const box = h('div.lines');
   const ls = (st.lines || []).slice(-3);
-  if (!ls.length) box.append(h('div.empty', st.state === 'paused' ? 'Paused' : 'Listening…'));
+  if (!ls.length) box.append(h('div.empty', st.state === 'paused' ? 'Paused' : st.quiet ? 'Recording. The transcript and notes come when you stop.' : 'Listening…'));
   ls.forEach((l, i) => box.append(h('div.l' + (i < ls.length - 1 ? '.old' : '') + (l.now ? '.now' : ''), h('b', { class: 'who ' + (l.c || '') }, l.who), l.text)));
   return box;
 }

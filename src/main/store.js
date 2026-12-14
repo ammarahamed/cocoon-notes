@@ -48,6 +48,7 @@ const DEFAULTS = {
   shotTarget: 'auto',          // auto | screen | <window source id>
   detectMeetings: true,
   hideFromShare: true,
+  meetingView: 'transcript',    // transcript | quiet (Just record: nothing to read until the meeting ends)
   panelSide: 'right',
   panelPinned: true,
   // how the app looks (Settings › Appearance)
