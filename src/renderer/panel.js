@@ -18,7 +18,7 @@
  * is told apart; "In the room" everyone shares the microphone and is told
  * apart by voice. Names come from you (tap a name, or type "Alex: what
  * they said" in My notes), from the conversation, and from the AI. */
-import { fillLangSelect } from './langs.js';
+import { fillLangSelect, shortName, LANG_NAMES } from './langs.js';
 import { Track, Chunker, wav, RATE } from './audio.js';
 import { LiveStream } from './live.js';
 import { Room, parsePeople, uniquePeople } from './speakers.js';
@@ -198,6 +198,7 @@ async function liveFinal(who, seg) {
   line.prevText = t ? t.prev : '';
   if (t) t.prev = text.slice(-300);
   paint(line);
+  offerSwitch(line, seg.pcm);
   scroll();
   let parts = null;
   if (useVoice(who) && seconds >= 0.6) {
@@ -233,12 +234,13 @@ async function liveFinal(who, seg) {
   for (const l of all) {
     paint(l);
     dedupe(l);
-    if (l.gone) continue;
+    if (l.gone) { endSwitch(l); continue; }
     settle(l);
-    if (wantRefine()) {
-      const p = all.length > 1 && l.part;
-      refineLater(l, p ? seg.pcm.subarray(Math.floor(p.from * RATE), Math.min(seg.pcm.length, Math.ceil(p.to * RATE))) : seg.pcm);
-    }
+    const p = all.length > 1 && l.part;
+    const pcm = p ? seg.pcm.subarray(Math.floor(p.from * RATE), Math.min(seg.pcm.length, Math.ceil(p.to * RATE))) : seg.pcm;
+    /* Each piece hears only its own voice, in the time the line has left. */
+    offerSwitch(l, pcm, line.switchUntil);
+    if (wantRefine()) refineLater(l, pcm);
   }
   scroll();
 }
@@ -287,12 +289,106 @@ async function refineOne({ line, pcm }) {
   if (!r || !r.ok) { if (r && ['quota', 'bad_code', 'not_approved'].includes(r.error)) refineOff = true; return; }
   if (r.engine !== 'gemini') { if (r.engine === 'none') refineOff = true; return; }
   const text = tidyText(r.text);
-  if (!text || NOISE.test(text) || line.gone || line.committed) return;
+  if (!text || NOISE.test(text) || line.gone || line.committed || line.langSet) return;
   line.text = text;
   line.el.querySelector('.txt').textContent = text;
   const v = room.get(line.voice);
   if (v && line.counted) v.last = text;
   dockPush();
+}
+
+/* ── another language for one line ──
+   The model can mishear the language of one person or one stretch. For 20
+   seconds after a line appears, clicking it hears that line's own audio
+   again in the language picked. Then its audio is let go and the line is
+   saved as it is: after that there is no going back. */
+const SWITCH_MS = 20_000;
+const QUICK_LANGS = ['mix', 'si', 'ta', 'en', 'any'];
+const langLabel = (c) => (c === 'mix' ? 'Mixed (Sinhala, Tamil, English)' : c === 'any' ? 'Any (it works it out)' : LANG_NAMES[c] || c);
+let rehearN = 0;                // lines being heard again right now
+function offerSwitch(line, pcm, until) {
+  if (!line || line.gone || (state !== 'live' && state !== 'paused')) return;
+  if (!pcm || pcm.length < RATE * 0.4) { if (line.switchable) endSwitch(line); return; }
+  line.pcm = pcm;
+  if (line.switchUntil) return;
+  line.lang = line.lang || $('lang').value;
+  line.switchUntil = until && until > Date.now() ? until : Date.now() + SWITCH_MS;
+  line.switchable = true;
+  line.el.classList.add('can-switch');
+  line.chip = h('button.lang', { type: 'button', title: 'Heard as ' + langLabel(line.lang) + '. Click to hear this line in another language (for 20 seconds).',
+    onclick: (e) => { e.stopPropagation(); langPop(line, line.chip); } }, shortName(line.lang));
+  line.el.querySelector('.txt').after(line.chip);
+  line.switchTimer = setTimeout(() => endSwitch(line), line.switchUntil - Date.now());
+}
+function endSwitch(line) {
+  clearTimeout(line.switchTimer);
+  if (!line.switchable) return;
+  line.switchable = false;
+  line.el.classList.remove('can-switch');
+  if (line.chip && !line.rehearing) { line.chip.remove(); line.chip = null; }
+  if (popFor === line) closePop();
+  if (!line.rehearing) line.pcm = null;
+}
+function langPop(line, anchor) {
+  const pop = $('namePop');
+  if (!line.switchable || line.gone) return;
+  if (popFor === line && pop.dataset.kind === 'lang' && !pop.classList.contains('hidden')) { closePop(); return; }
+  popFor = line; pop.dataset.kind = 'lang';
+  pop.innerHTML = '';
+  const left = Math.max(0, line.switchUntil - Date.now());
+  const bar = h('div.tbar');
+  bar.style.setProperty('--from', String(left / SWITCH_MS));
+  bar.style.animationDuration = left + 'ms';
+  pop.append(h('div.h', {}, line.rehearing ? 'Hearing it again in ' + shortName(line.lang) + '…' : 'Heard as ' + shortName(line.lang) + '. Hear this line in:'), bar);
+  const quick = QUICK_LANGS.includes($('lang').value) ? QUICK_LANGS : [$('lang').value, ...QUICK_LANGS];
+  let all = null;
+  const go = (c) => { const rest = all && all.checked; closePop(); if (rest && $('lang').value !== c) { $('lang').value = c; $('lang').dispatchEvent(new Event('change')); } rehear(line, c); };
+  for (const c of quick) {
+    const now = c === line.lang;
+    pop.append(h('button.opt', { type: 'button', disabled: now || !!line.rehearing, onclick: () => go(c) }, langLabel(c), h('small', {}, now ? '✓ now' : '')));
+  }
+  const more = fillLangSelect(h('select', { 'aria-label': 'Another language' }), { skip: quick, first: { '': 'Another language…' } });
+  more.value = '';
+  more.disabled = !!line.rehearing;
+  more.addEventListener('change', () => { if (more.value) go(more.value); });
+  pop.append(more);
+  all = h('input', { type: 'checkbox' });
+  pop.append(h('label', {}, all, 'Also for the rest of the meeting'));
+  pop.classList.remove('hidden');
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - pop.offsetHeight - 8)) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+  (pop.querySelector('button.opt:not([disabled])') || more).focus();
+}
+async function rehear(line, lang) {
+  if (!line.pcm || line.gone || line.rehearing) return;
+  const was = { lang: line.lang, langSet: line.langSet };
+  line.rehearing = true; rehearN++;
+  line.lang = lang; line.langSet = true;          // a second hearing in the old language no longer applies
+  line.el.classList.add('rehearing');
+  if (line.chip) line.chip.textContent = shortName(lang) + '…';
+  let r;
+  try {
+    r = await api.meeting.hear({ wav: wav(line.pcm), who: line.who, prev: line.prevText || '', lang, at: line.t });
+  } catch (e) { r = { ok: false, message: String(e.message || e) }; }
+  line.rehearing = false; rehearN--;
+  line.el.classList.remove('rehearing');
+  const text = r && r.ok ? tidyText(r.text) : '';
+  if (line.gone) { /* removed meanwhile */ }
+  else if (text && !NOISE.test(text)) {
+    line.text = text;
+    line.el.querySelector('.txt').textContent = text;
+    line.rough = r.engine === 'whisper' && lang !== 'en';
+    line.el.classList.toggle('rough', line.rough);
+    const v = room.get(line.voice);
+    if (v && line.counted) v.last = text;
+    dockPush();
+  } else {
+    line.lang = was.lang; line.langSet = was.langSet;
+    toast(r && !r.ok ? 'Couldn’t hear that line again: ' + (r.message || r.error || 'no answer') : 'Nothing came back in ' + shortName(lang) + ', so the line stays as it was.', true);
+  }
+  if (line.switchable) { if (line.chip) line.chip.textContent = shortName(line.lang); }
+  else { if (line.chip) { line.chip.remove(); line.chip = null; } line.pcm = null; }
 }
 
 /* No live words for this input after all: the clip path picks up from the
@@ -347,6 +443,7 @@ async function hear(job) {
 }
 async function transcribe(who, line, pcm) {
   const t = tracks[who];
+  line.prevText = t ? t.prev : '';
   const r = await api.meeting.hear({ wav: wav(pcm), who, prev: t ? t.prev : '', lang: $('lang').value, at: t ? line.t - t.from : line.t });
   const text = r.ok ? (r.text || '').trim() : '';
   if (!r.ok) {
@@ -365,7 +462,7 @@ async function transcribe(who, line, pcm) {
     line.el.querySelector('.txt').textContent = text;
     if (t) t.prev = text.slice(-300);
     dedupe(line);
-    if (!line.gone) settle(line);
+    if (!line.gone) { settle(line); offerSwitch(line, pcm); }
   }
   scroll();
 }
@@ -402,6 +499,7 @@ function dedupe(line) {
     if (!similar(line.text, other.text)) continue;
     const me = line.who === 'me' ? line : other;
     me.gone = true;
+    endSwitch(me);
     if (me.counted) { const v = room.get(me.voice); if (v) v.lines--; me.counted = false; relabel(); }
     me.el.classList.add('gone');
     setTimeout(() => me.el.remove(), 900);
@@ -426,12 +524,16 @@ function addLine({ who, t, text, pending: p }) {
   else box.appendChild(el);
   const line = { id: ++seq, who, t, text, pending: !!p, el, committed: false, voice: null };
   w.addEventListener('click', (e) => { e.stopPropagation(); namePop(line, w); });
+  tx.addEventListener('click', (e) => {
+    if (!line.switchable || String(window.getSelection() || '').trim()) return;
+    e.stopPropagation(); langPop(line, tx);
+  });
   lines.push(line);
   lines.sort((a, b) => a.t - b.t);
   scroll();
   return line;
 }
-function removeLine(line) { line.gone = true; line.el.remove(); lines = lines.filter((l) => l !== line); }
+function removeLine(line) { line.gone = true; endSwitch(line); line.el.remove(); lines = lines.filter((l) => l !== line); }
 
 /* Save settled lines (20 s old, nothing earlier still waiting) in time order.
    When a name has changed since lines were saved, the file is written again
@@ -447,7 +549,7 @@ async function saveLines(all) {
   const out = [];
   for (const l of lines) {
     if (l.t > cutoff) break;
-    if ((l.pending || l.waiting || l.refining || l.unsure) && !all) break;
+    if ((l.pending || l.waiting || l.refining || l.unsure || ((l.switchable || l.rehearing) && !l.gone)) && !all) break;
     if (l.committed) continue;
     l.committed = true;
     if (said(l)) { l.written = true; l.savedAs = whoOf(l); out.push({ t: l.t, who: l.savedAs, text: l.text }); }
@@ -579,6 +681,8 @@ async function stop() {
   const t0 = Date.now();
   while ((pending.length || inFlight || liveBusy) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 300));
   while ((refining || refineQ.length) && Date.now() - t0 < 15_000) await new Promise((r) => setTimeout(r, 300));
+  while (rehearN && Date.now() - t0 < 30_000) await new Promise((r) => setTimeout(r, 300));
+  for (const l of lines) endSwitch(l);
   /* One last look at who is who before the notes are written. */
   for (const l of [...waiting]) settleNow(l);
   if (room.tidy().length) relabel();
@@ -909,8 +1013,8 @@ let popFor = null;
 function namePop(line, anchor) {
   const pop = $('namePop');
   if (!line.voice) return;
-  if (popFor === line && !pop.classList.contains('hidden')) { closePop(); return; }
-  popFor = line;
+  if (popFor === line && pop.dataset.kind === 'name' && !pop.classList.contains('hidden')) { closePop(); return; }
+  popFor = line; pop.dataset.kind = 'name';
   const v = room.get(line.voice);
   const many = v && v.lines > 1;
   let only = null;
@@ -1153,7 +1257,7 @@ window.__notes = {
   queue: () => ({ pending: pending.length, inFlight, liveBusy, refining, refineQ: refineQ.length }),
   live: () => ({ on: liveOn, tracks: Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.live ? t.live.status() : null])),
     partial: Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.liveLine && !t.liveLine.gone ? t.liveLine.text : ''])) }),
-  lines: () => lines.map((l) => ({ who: l.who, label: whoOf(l), voice: l.voice, t: Math.round(l.t), text: l.text, pending: !!l.pending, gone: !!l.gone, failed: !!l.failed })),
+  lines: () => lines.map((l) => ({ who: l.who, label: whoOf(l), voice: l.voice, t: Math.round(l.t), text: l.text, pending: !!l.pending, gone: !!l.gone, failed: !!l.failed, lang: l.lang || '', switchable: !!l.switchable, rehearing: !!l.rehearing, committed: !!l.committed })),
   speakers: () => ({ mode: room.mode, voiceOn, voiceReady, voiceBroken, people: room.people, voices: room.summary(), bar: barNow && { kind: barNow.kind, text: $('whoBar').textContent } }),
   nameLine: (i, name) => { const l = lines.filter(said)[i]; if (l) setName(l.voice, name, 'user'); return l && whoOf(l); },
   ai: () => aiPass(true),

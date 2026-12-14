@@ -9,6 +9,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 **Meeting notes, no bot**
 - A slim panel sits at the edge of your screen. It hears your microphone ("Me") and the call's sound ("Them"), so nothing joins Zoom, Meet or Teams and nobody sees a recorder in the participant list.
 - Live words: with Cocoon Cloud or your own ElevenLabs key, words appear as people speak and settle into timed lines when they pause. In Sinhala and the Sri Lankan mix, Cocoon Cloud hears each line again more carefully a few seconds later. Each word in its own script, or in Roman letters for Singlish and Tanglish.
+- Heard in the wrong language? For 20 seconds after a line appears, click it (or the small language tag beside it) and pick another: that line's own audio is heard again in that language. Tick "Also for the rest of the meeting" to switch the meeting too. After 20 seconds the line's audio is let go and the line is saved as it is, so there is no going back.
 - Type your own notes while you listen. Whatever you write steers the AI notes, Granola-style, and ⌘/Ctrl+Enter stamps the time.
 - Screenshots: one click, a hotkey, or automatically when the shared screen changes. Pick which ones the AI reads; slides and numbers on screen end up in the notes.
 - Ask questions mid-meeting ("what did Ruwani agree to?") with answers cited to the minute.

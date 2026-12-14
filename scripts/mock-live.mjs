@@ -49,7 +49,8 @@ const server = http.createServer((req, res) => {
         const secs = Math.round(((Buffer.from(String(b.audio || ''), 'base64').length - 44) / 32000) * 10) / 10;
         if (b.purpose === 'refine') { stats.refines++; return send(200, { ok: true, text: 'Refined (' + secs + ' s).', engine: 'gemini', model: 'mock' }); }
         stats.clips++;
-        return send(200, { ok: true, text: 'Clip of ' + secs + ' s.', engine: 'gemini', model: 'mock' });
+        /* A clip heard in another language says which, so a test can tell. */
+        return send(200, { ok: true, text: 'Clip of ' + secs + ' s' + (b.lang && b.lang !== 'en' ? ' in ' + b.lang : '') + '.', engine: 'gemini', model: 'mock' });
       }
       case 'notes': return send(200, { ok: true, notes: '## Summary\n- Mock notes.' });
       default: return send(200, { ok: true });
