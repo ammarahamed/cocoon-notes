@@ -834,7 +834,10 @@ async function webInto(card, q, context) {
   a.classList.remove('hint');
   a.textContent = r.ok ? (r.answer || 'No answer came back. Try other words.') : (r.message || 'The search didn’t work.');
   if (r.ok && r.sources && r.sources.length) {
-    box.append(h('div.ci-src', null, r.sources.map((x, i) => h('a', { title: x.url, onclick: () => api.link.open(x.url) }, (i + 1) + '. ' + x.title + ' ', h('span', null, hostOf(x.url))))));
+    /* Gemini's sources are Google redirect links titled with the site, so
+       the address is shown only when it says something the title doesn't. */
+    const site = (x) => { const host = hostOf(x.url); return !host || host === x.title || /(^|\.)(vertexaisearch\.cloud\.google\.com|googleusercontent\.com)$/.test(host) ? '' : host; };
+    box.append(h('div.ci-src', null, r.sources.map((x, i) => h('a', { title: site(x) ? x.url : x.title, onclick: () => api.link.open(x.url) }, (i + 1) + '. ' + x.title + ' ', h('span', null, site(x))))));
   }
   if (r.ok && r.searched && r.searched.length) box.append(h('div.ci-searched', null, 'Searched for ' + r.searched.map((x) => '“' + x + '”').join(', ')));
 }
