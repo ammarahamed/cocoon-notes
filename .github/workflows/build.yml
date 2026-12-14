@@ -2,10 +2,16 @@ name: Build apps
 
 # Builds the Mac and Windows apps. A push of a version tag (v1.0.1) also
 # attaches them to a draft release; any other run keeps them as artifacts.
+# When GitHub has no Apple-silicon Mac free, run it by hand with
+# mac_runner: macos-15-intel. An Intel Mac builds both Mac installers too.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Mac machine to build on
+        default: macos-latest
 
 permissions:
   contents: write
@@ -16,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: ${{ inputs.mac_runner || 'macos-latest' }}
             script: dist:mac
           - os: windows-latest
             script: dist:win
