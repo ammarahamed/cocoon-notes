@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('cocoon', {
   voice: { analyse: invoke('voice:analyse'), load: invoke('voice:load'), known: invoke('voices:known'), list: invoke('voices:list'), save: invoke('voices:save'), forget: invoke('voices:forget') },
   home: { onNavigate: on('home:navigate') },
   file: { save: invoke('file:save') },
+  exports: { sizes: invoke('export:sizes'), doc: invoke('export:doc'), zip: invoke('export:zip'), onProgress: on('export:progress') },
   link: { open: invoke('link:open') },
   perms: { get: invoke('perms:get'), ask: invoke('perms:ask') },
   hotkeys: { apply: invoke('hotkeys:apply') },

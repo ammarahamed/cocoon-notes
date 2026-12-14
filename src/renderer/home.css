@@ -321,6 +321,11 @@ ul.ins-list { margin-left: 20px; }
 .modal .fld { display: grid; gap: 4px; }
 .modal .fld > span { font-size: 12.5px; font-weight: 600; color: var(--mute); }
 .modal input:not([type=checkbox]), .modal textarea, .modal select { width: 100%; box-sizing: border-box; }
+.exp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.exp-grid .choice { padding: 11px 12px; }
+.exp-lock { display: grid; gap: 6px; margin-top: 8px; }
+.exp-lock .row input { flex: 1; min-width: 0; }
+@media (max-width: 520px) { .exp-grid { grid-template-columns: 1fr; } }
 .imp-file { padding: 8px 10px; border-radius: 10px; background: var(--paper); word-break: break-word; }
 .src-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .imp-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; border-color: var(--accent, var(--green)); }

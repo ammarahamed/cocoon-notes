@@ -6,6 +6,7 @@ import * as Imports from './home-import.js';
 import * as Sketch from './home-sketch.js';
 import * as Pictures from './home-pictures.js';
 import * as Find from './home-find.js';
+import * as Exports from './home-export.js';
 import { followLook, brandEl, cocoonMark, logoUrl, ACCENTS, THEMES, FONTS, SIZES, DEFAULT_LOOK, DEFAULT_DOCK, validColour } from './look.js';
 const api = window.cocoon;
 const content = document.getElementById('content');
@@ -141,7 +142,7 @@ async function meetings(arg) {
     showFound(true);
   }
   page.append(h('div.page-head', h('div.grow', h('h1', 'Meetings'), h('p', 'Every meeting is a folder of plain files on this computer. Drop a recording here to import it.')),
-    h('div.row', { style: 'gap:8px;align-items:center' }, imp.button)));
+    h('div.row', { style: 'gap:8px;align-items:center' }, h('button.btn.sm.ghost', { onclick: () => Exports.all(), title: 'Every meeting in one zip, locked with a password if you like' }, 'Download all'), imp.button)));
   page.append(h('div.find-wrap', finder), found, home);
   home.append(imp.cards);
   if (!ready) home.append(welcome());
@@ -211,6 +212,7 @@ async function detail(arg) {
   const title = h('input.detail-title.grow', { value: m.title || '', placeholder: 'Untitled meeting', onchange: (e) => api.meeting.update({ id, patch: { title: e.target.value.trim() } }) });
   page.append(
     h('div.detail-head', h('button.btn.ghost.sm', { onclick: () => go('meetings') }, '← Meetings'), h('div.grow'),
+      h('button.btn.sm', { onclick: () => Exports.meeting(id, title.value.trim() || m.title || ''), title: 'PDF, Word, Markdown or the whole meeting as a zip' }, '⤓ Download'),
       h('button.btn.ghost.sm', { onclick: () => api.meeting.reveal(id) }, 'Show files'),
       h('button.btn.ghost.sm.danger', { onclick: async () => { if (confirm('Move this meeting to the Trash?')) { await api.meeting.remove(id); go('meetings'); } } }, 'Delete')),
     title,
@@ -1163,6 +1165,7 @@ async function settingsView(arg) {
   Sketch.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, save, content });
   Pictures.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content });
   Find.init({ api, h, toast, go: (v, a) => go(v, a), debounce });
+  Exports.init({ api, h, toast });
   Imports.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content, langSelect, templateSelect: (v) => templateSelect(v) });
   showBrand();
   renderChip();

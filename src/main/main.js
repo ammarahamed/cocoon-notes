@@ -32,6 +32,7 @@ import * as live from './live.js';
 import * as hf from './hf.js';
 import * as find from './find.js';
 import * as assist from './assist.js';
+import * as exporter from './exporter.js';
 const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1044,6 +1045,54 @@ ipcMain.handle('file:save', async (e, { name, data, filters }) => {
   shell.showItemInFolder(r.filePath);
   return r.filePath;
 });
+/* ── IPC: downloads (one meeting, or all of them) ── */
+const TESTING = process.env.COCOON_NOTES_TEST === '1';
+async function askWhere(e, name, filters) {
+  if (TESTING && process.env.COCOON_NOTES_SAVE_DIR) return path.join(process.env.COCOON_NOTES_SAVE_DIR, name);
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), { defaultPath: path.join(app.getPath('downloads'), name), filters });
+  return r.canceled || !r.filePath ? '' : r.filePath;
+}
+/* Never inside the meetings folder: a download there would copy itself. */
+const inMeetings = (f) => (path.resolve(f) + path.sep).startsWith(path.resolve(getSettings().meetingsDir) + path.sep);
+const idList = (ids) => (Array.isArray(ids) ? ids.map(String).filter(Boolean).slice(0, 5000) : null);
+let exporting = false;
+ipcMain.handle('export:sizes', (_, ids) => exporter.sizes(idList(ids)));
+ipcMain.handle('export:doc', async (e, { id, format, transcript } = {}) => {
+  try {
+    if (!['pdf', 'docx', 'md'].includes(format)) throw new Error('bad_format');
+    const d = await exporter.asDocument(String(id), format, { transcript: !!transcript });
+    const to = await askWhere(e, d.name, [d.filter]);
+    if (!to) return { ok: false, canceled: true };
+    if (inMeetings(to)) return { ok: false, message: 'Save it somewhere outside your meetings folder.' };
+    fs.writeFileSync(to, d.data, { mode: 0o600 });
+    if (!TESTING) shell.showItemInFolder(to);
+    return { ok: true, path: to, name: path.basename(to) };
+  } catch (err) { return { ok: false, message: 'Couldn’t make that download. ' + (err.message === 'Meeting not found' ? 'The meeting has gone.' : String(err.message || err)) }; }
+});
+ipcMain.handle('export:zip', async (e, { ids, media, password } = {}) => {
+  if (exporting) return { ok: false, message: 'A download is already being made. Wait for it to finish.' };
+  const list = idList(ids);
+  const pass = String(password || '');
+  if (pass && pass.length < exporter.MIN_PASSWORD) return { ok: false, message: 'Use a password of at least ' + exporter.MIN_PASSWORD + ' characters.' };
+  const to = await askWhere(e, exporter.zipName(list), [{ name: 'Zip', extensions: ['zip'] }]);
+  if (!to) return { ok: false, canceled: true };
+  if (inMeetings(to)) return { ok: false, message: 'Save the download somewhere outside your meetings folder.' };
+  exporting = true;
+  let last = 0;
+  try {
+    const r = await exporter.writeZip(to, { ids: list, media: !!media, password: pass }, (done, total) => {
+      const now = Date.now();
+      if (now - last > 150 || done === total) { last = now; if (!e.sender.isDestroyed()) e.sender.send('export:progress', { done, total }); }
+    });
+    if (!TESTING) shell.showItemInFolder(to);
+    return { ok: true, path: to, name: path.basename(to), bytes: fs.statSync(to).size, locked: !!pass, ...r };
+  } catch (err) {
+    const why = err.code === 'too_big' ? 'That’s more than one zip can hold (about 4 GB). Leave out recordings and audio, or download fewer meetings.'
+      : err.code === 'too_many' ? 'That’s too many files for one zip. Download fewer meetings at a time.'
+      : 'Couldn’t make the download. ' + String(err.message || err);
+    return { ok: false, message: why };
+  } finally { exporting = false; }
+});
 ipcMain.handle('link:open', (_, url) => {
   if (/^https:\/\//.test(url) || /^x-apple\.systempreferences:/.test(url) || /^ms-settings:/.test(url)) shell.openExternal(url);
 });
@@ -1164,6 +1213,7 @@ app.on('window-all-closed', () => { /* stay in the tray */ });
 
 app.whenReady().then(async () => {
   try { recordings.markStopped(); } catch { /* no meetings folder yet */ }
+  try { lib.tighten(); } catch { /* no meetings folder yet */ }
   registerProtocol();
   if (isMac) app.dock && app.dock.setIcon && fs.existsSync(path.join(SRC, '..', 'build', 'icon.png')) && app.dock.setIcon(path.join(SRC, '..', 'build', 'icon.png'));
 

@@ -225,6 +225,22 @@ async function toDest(d, m, ins) {
   }
 }
 
+/* The same note, for a download: no front matter, the date under the title,
+   pictures as their titles and text, the transcript only when asked for. */
+export function readableNote(id, { transcript = false } = {}) {
+  const m = lib.get(id);
+  const md = meetingNote(m, insights.read(id), { pages: false, transcript }, [], null);
+  const body = md.replace(/^---\n[\s\S]*?\n---\n\n?/, '');
+  const when = m.started ? new Date(m.started) : null;
+  const line = '_' + [when && !isNaN(when) ? when.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '', m.duration ? fmtMin(m.duration) : ''].filter(Boolean).join(' · ') + '_';
+  const lines = body.split('\n');
+  /* The notes' own title goes first, above people and topics. */
+  const at = lines.findIndex((l) => /^#\s/.test(l));
+  if (at > 0) { const [t] = lines.splice(at, 1); if (lines[at] === '') lines.splice(at, 1); lines.unshift(t, ''); }
+  if (line !== '__') lines.splice(at < 0 ? 0 : 1, 0, at < 0 ? line : '', ...(at < 0 ? [''] : [line]));
+  return { md: lines.join('\n').replace(/\n{3,}/g, '\n\n'), m };
+}
+
 /* Send one meeting everywhere that's switched on. */
 export async function exportMeeting(id, only) {
   const dests = list().filter((d) => d.on && (!only || d.id === only));

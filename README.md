@@ -66,6 +66,12 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - Every result and answer can show its trace on the Map: the meetings, people and topics it rests on light up, linked, and the rest fades.
 - Searching never leaves the computer and stays quick with hundreds of meetings. Only asking a question uses the writing model (see Privacy).
 
+**Download your meetings**
+- One meeting: ⤓ Download on the meeting gives a PDF (notes, people, topics, talk time, ready to share or print), a Word file, Markdown, or the whole meeting folder as a zip. Add the transcript at the end if you want it.
+- All of them: Download all on Meetings makes one zip of every meeting folder as it is on disk, with a READ ME. Unzip it into your Cocoon Notes folder to put meetings back, so it doubles as a backup.
+- Recordings and audio stay out unless you tick them in, so a backup stays small.
+- Lock a zip with a password (AES-256). Cocoon Notes never keeps the password. Locked zips open with 7-Zip on Windows, or Keka or The Unarchiver on a Mac; the built-in unzip can't open them.
+
 **A map of your meetings**
 - The Map shows how meetings, people and topics connect, Obsidian-style: drag, zoom, search, filter, and click anything for what it links to.
 - Find works on the Map too: typing lights up where things sit, Enter goes there, and a question draws its answer's trace on the map.
@@ -248,6 +254,8 @@ build/          App and tray icons
 
 - Audio goes only to the chosen hearing model and isn't stored by Cocoon Cloud. With live words, the app streams the meeting's sound to the live speech model while you record, over a connection opened with a token that works once; otherwise it sends short clips. With local models, nothing leaves the device.
 - Transcripts, notes, screenshots, sketches and photos are stored as plain files on the device. Deleting a meeting or a picture moves it to the Trash.
+- On a Mac, each meeting folder can be opened only by your user account (folders made before 1.1.4 are switched to that the next time the app opens). Windows already keeps your Documents to you.
+- Downloads are made on the device and nothing is uploaded. A download holds the meeting folder only: never settings, API keys, the Cocoon Cloud code or voice prints, and never a file that a link inside the folder points to. Saved files, and the files that come out of a zip, are readable only by you. PDFs are drawn in a hidden window with scripts and network switched off. A locked zip uses AES-256 with the password you type, which is used once and not stored; pick a long one, since anyone with the file can keep guessing.
 - Photos lose their location and camera details (EXIF) when they're added. Pictures go to the writing model only if "Use in notes" is on, shrunk to 1568 px; the saved copy stays full size.
 - Inside the app, a meeting's folder serves only its pictures and recording to the windows; transcripts and notes are read through the app, never as web addresses.
 - Voice fingerprints are made on the device and never uploaded. They are lists of numbers, not recordings, and are forgotten when the meeting ends unless Settings › Speakers › Remember voices is on. Remembered voices can be forgotten one by one or all at once. Only names, never fingerprints, are sent with the transcript.

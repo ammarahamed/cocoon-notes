@@ -37,7 +37,7 @@ export function create({ title, lang, template }) {
   let n = 2;
   while (fs.existsSync(path.join(root(), id))) id = stamp + ' ' + (safe(title) || 'Meeting') + ' (' + n++ + ')';
   const d = path.join(root(), id);
-  fs.mkdirSync(path.join(d, 'screenshots'), { recursive: true });
+  fs.mkdirSync(path.join(d, 'screenshots'), { recursive: true, mode: 0o700 });   // only you can open it
   const meta = { id, title: title || '', started: now.toISOString(), ended: null, duration: 0, lang, template, shots: [], engine: null, app: 'Cocoon Notes' };
   fs.writeFileSync(path.join(d, 'meeting.json'), JSON.stringify(meta, null, 2));
   fs.writeFileSync(path.join(d, 'transcript.md'), '');
@@ -128,6 +128,21 @@ export function list(query) {
 
 export async function remove(id) {
   await shell.trashItem(dirOf(id));   // to the Trash / Recycle Bin, not deleted
+}
+/* Meeting folders made before folders were private: only you can open them
+   now. (Windows already keeps your Documents to you.) */
+export function tighten() {
+  if (process.platform === 'win32') return 0;
+  let n = 0;
+  for (const name of fs.readdirSync(root())) {
+    const d = path.join(root(), name);
+    try {
+      const st = fs.lstatSync(d);
+      if (!st.isDirectory() || !fs.existsSync(path.join(d, 'meeting.json'))) continue;
+      if (st.mode & 0o077) { fs.chmodSync(d, 0o700); n++; }
+    } catch { /* skip it */ }
+  }
+  return n;
 }
 export function reveal(id) { shell.showItemInFolder(path.join(dirOf(id), 'notes.md')); }
 export function openRoot() { shell.openPath(root()); }
