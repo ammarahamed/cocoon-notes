@@ -136,8 +136,14 @@ async function startSystem() {
   } catch (e) {
     $('themMeter').parentElement.parentElement.classList.add('off');
     const mac = settings.platform === 'darwin';
+    /* Until the Mac app has a lasting signature, macOS ties this permission
+       to the exact build: after an update the switch still looks on but
+       belongs to the old version, so say how to renew it. */
     alertBox(mac
-      ? 'To hear the other side of the call, allow Cocoon Notes in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen the panel. Until then only your microphone is used.'
+      ? (room.mode === 'room' ? 'To also hear sound played on this computer (a video, someone on a call), ' : 'To hear the other side of the call, ') +
+        'allow Cocoon Notes in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen the panel. ' +
+        'Already on? After an update macOS keeps the switch for the old version: select Cocoon Notes there, remove it with −, add it again with +, and reopen. ' +
+        'Until then only your microphone is used.'
       : 'Cocoon Notes couldn’t capture the computer’s sound, so only your microphone is used.', mac
       ? { label: 'Open the setting', go: () => api.perms.ask('screen') } : { label: 'Try again', go: () => startSystem() });
   }
