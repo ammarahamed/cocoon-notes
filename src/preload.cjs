@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('cocoon', {
   settings: { get: invoke('settings:get'), set: invoke('settings:set'), onChange: on('settings:changed') },
   keys: { status: invoke('keys:status'), set: (name, value) => ipcRenderer.invoke('keys:set', { name, value }), test: invoke('keys:test') },
   openrouter: { models: invoke('openrouter:models') },
+  gemini: { models: invoke('gemini:models') },
+  updates: { check: invoke('updates:check'), status: invoke('updates:status'), open: invoke('updates:open'), later: invoke('updates:later'), onAvailable: on('update:available') },
   account: { signup: invoke('cocoon:signup'), verify: invoke('cocoon:verify'), request: invoke('cocoon:request'), disconnect: invoke('cocoon:disconnect') },
   templates: { list: invoke('templates:list') },
   pictures: { add: invoke('pictures:add'), replaceSketch: invoke('pictures:replaceSketch'), update: invoke('pictures:update'), remove: invoke('pictures:remove'),

@@ -31,5 +31,14 @@ if (!/Me:/.test(sys) || !/MY NOTES/.test(sys)) { bad++; console.error('✗ notes
     if (c !== 'en' && c !== 'mix' && !P.isLankan(c) && !/meeting/.test(t)) { bad++; console.error('✗ hearPrompt has nothing for ' + c); }
   }
 }
+/* "Newest Gemini": the top kind of the highest version, never a preview,
+   alias, Lite, speech or live model. (Same file on the website.) */
+{
+  const G = await import('../src/shared/_gemini_newest.js');
+  const today = ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-live', 'gemini-flash-latest', 'gemini-3.1-pro-preview', 'gemini-transcribe-1'].map((n) => ({ name: 'models/' + n, supportedGenerationMethods: ['generateContent'] }));
+  const cases = [[today, 'gemini-4-carbon'], [[...today, 'gemini-5-flash'], 'gemini-5-flash'], [[...today, 'gemini-5-flash-lite', 'gemini-5-live'], 'gemini-4-carbon'], [[], '']];
+  for (const [list, want] of cases) { const got = G.pickNewest(list); if (got !== want) { bad++; console.error('✗ pickNewest gave ' + got + ', wanted ' + want); } }
+  if (G.writingModels(today).some((m) => /live|latest|preview|transcribe/.test(m.id))) { bad++; console.error('✗ writingModels lists a model that does not write'); }
+}
 console.log(bad ? bad + ' problem(s)' : '✓ ' + files.length + ' files, prompts and templates OK');
 process.exit(bad ? 1 : 0);

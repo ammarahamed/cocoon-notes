@@ -13,6 +13,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getSettings, getKey } from './store.js';
 import * as P from '../shared/_notetaker_prompts.js';
 import { TEMPLATE_BY_ID } from '../shared/_notetaker_templates.js';
+import { pickNewest, writingModels, GEMINI_NEWEST_NOW } from '../shared/_gemini_newest.js';
 
 /* Tests may point at a local copy of the endpoint; a normal run never can. */
 const COCOON_API = (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_API) || 'https://mycocoon.life/api/notetaker';
@@ -92,6 +93,34 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
     }
   }
   throw new EngineError('Gemini could not answer: ' + errs.join(' | '), 'gemini_failed');
+}
+
+/* Google's list of the models this key can use, kept six hours. It decides
+   what "Newest Gemini" means today and fills the Models screen, so a new
+   Gemini shows up and is used without an app update. */
+let gemList = null;
+async function geminiList() {
+  if (gemList && Date.now() - gemList.at < 6 * 3600_000) return gemList.models;
+  const key = await getKey('gemini');
+  if (!key) return null;
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) return null;
+    const models = (((await r.json()) || {}).models || []).filter((m) => m && /^models\/gemini-/.test(String(m.name || '')));
+    gemList = { at: Date.now(), models };
+    return models;
+  } catch { return null; }
+}
+/* The writing chain: the chosen model (or today's newest), then the others. */
+async function geminiWriteChain() {
+  const s = getSettings();
+  const first = s.geminiWrite === 'newest' || !s.geminiWrite ? (pickNewest(await geminiList() || []) || GEMINI_NEWEST_NOW) : s.geminiWrite;
+  return [first, GEMINI_NEWEST_NOW, 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+}
+/* For the Models screen: today's newest, and every Gemini writing model the key can use. */
+export async function geminiModels() {
+  const list = await geminiList();
+  return { ok: !!list, newest: (list && pickNewest(list)) || GEMINI_NEWEST_NOW, models: list ? writingModels(list) : [] };
 }
 
 /* Gemini Transcribe 1, on the Interactions API. */
@@ -206,7 +235,7 @@ async function write({ system, text, images, maxTokens = 4096, fast = false, mus
     case 'gemini': {
       const parts = (images || []).map((d) => ({ inlineData: { mimeType: 'image/jpeg', data: d } }));
       parts.push({ text });
-      const models = fast ? ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', s.geminiWrite] : [s.geminiWrite, 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+      const models = fast ? ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-4-hydrogen'] : await geminiWriteChain();
       return (await geminiGenerate(models, system, parts, { maxTokens, level: fast ? 'minimal' : 'low' })).text;
     }
     case 'openai':
@@ -558,7 +587,7 @@ export async function research({ question, context, lang, also }) {
     }
     case 'claude': return claudeResearch(s.claudeModel, system, text, done);
     case 'gemini': {
-      const r = await geminiGenerate([s.geminiWrite, 'gemini-4-hydrogen', 'gemini-3.8-flash'], system, [{ text }], { maxTokens: 2048, tools: [{ google_search: {} }], timeoutMs: 50_000 });
+      const r = await geminiGenerate(await geminiWriteChain(), system, [{ text }], { maxTokens: 2048, tools: [{ google_search: {} }], timeoutMs: 50_000 });
       const g = r.grounding || {};
       return done(r.text, (g.groundingChunks || []).map((c) => c.web && { title: c.web.title, url: c.web.uri }), g.webSearchQueries);
     }

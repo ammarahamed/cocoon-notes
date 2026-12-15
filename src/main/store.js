@@ -14,7 +14,7 @@ const DEFAULTS = {
   geminiHear: 'auto',          // auto | gemini-transcribe-1 | gemini-4-hydrogen | gemini-3.5-flash-lite
   write: 'cocoon',             // cocoon | claude | gemini | openai | openrouter | custom | local
   claudeModel: 'claude-opus-5-5',
-  geminiWrite: 'gemini-4-neon',
+  geminiWrite: 'newest',       // newest (follows Google's releases) | a Gemini model id
   openaiModel: 'gpt-6.2-sol',
   openaiHear: 'gpt-transcribe',
   localBase: 'http://localhost:11434/v1',
@@ -38,6 +38,12 @@ const DEFAULTS = {
   // meetings
   meetingsDir: '',
   keepAudio: false,
+  // updates: ask mycocoon.life once a day whether a newer version is out
+  checkUpdates: true,
+  updateCheckedAt: '',         // when the site was last asked
+  updateLatest: '',            // the version it named
+  updateSkip: '',              // a version the user said "Later" to
+  updateNotified: '',          // a version already announced with a system notification
   autoShots: false,
   // telling speakers apart: voice fingerprints on this computer (33 MB model,
   // downloaded once). Remembering named voices between meetings is off until

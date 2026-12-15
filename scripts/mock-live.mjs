@@ -52,6 +52,7 @@ const server = http.createServer((req, res) => {
     }
     log('op', b.op, b.purpose || '');
     switch (b.op) {
+      case 'version': return send(200, { ok: true, version: process.env.MOCK_VERSION || '9.9.9', page: 'https://mycocoon.life/notes-app' });
       case 'verify': return send(200, { ok: true, remaining: 40 });
       case 'start': return send(200, { ok: true, remaining: 39 });
       case 'live':

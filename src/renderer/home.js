@@ -60,14 +60,14 @@ const HEAR = {
 const WRITE = {
   cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code.', key: 'cocoonCode' },
   claude: { name: 'Claude (your key)', blurb: 'Opus 5.5, Sonnet 5.5 or Haiku 5.5. The most careful notes and the best at following your template.', key: 'anthropic' },
-  gemini: { name: 'Gemini (your key)', blurb: 'Gemini 4 Neon by default. Strong on Sinhala and Tamil notes.', key: 'gemini' },
+  gemini: { name: 'Gemini (your key)', blurb: 'The newest Gemini by default, and it moves up when Google releases a new one. Strong on Sinhala and Tamil notes.', key: 'gemini' },
   openai: { name: 'OpenAI (your key)', blurb: 'GPT-6.2 Sol by default.', key: 'openai' },
   openrouter: { name: 'OpenRouter (your key)', blurb: 'One key for hundreds of models: Claude, Gemini, GPT, Llama, Mistral and more. You pay OpenRouter.', key: 'openrouter' },
   custom: { name: 'Any OpenAI-compatible service', blurb: 'Together, Groq, Mistral, Azure, your company’s own server… a web address, a model and a key.', key: 'custom' },
   local: { name: 'On this computer (Ollama or LM Studio)', blurb: 'Private and offline. Needs a recent Mac or a PC with a good graphics card.', key: null },
 };
 const CLAUDE = { 'claude-opus-5-5': 'Claude Opus 5.5 (best)', 'claude-sonnet-5-5': 'Claude Sonnet 5.5 (fast)', 'claude-haiku-5-5': 'Claude Haiku 5.5 (fastest, cheapest)' };
-const GEM_WRITE = { 'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen (faster)', 'gemini-3.8-flash': 'Gemini 3.8 Flash (cheapest)' };
+const GEM_WRITE = { 'gemini-4-carbon': 'Gemini 4 Carbon (most capable)', 'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen (faster)', 'gemini-3.8-flash': 'Gemini 3.8 Flash (cheapest)' };
 const GEM_HEAR = { auto: 'Automatic (Transcribe 1 for English, Gemini 4 for the rest)', 'gemini-transcribe-1': 'Gemini Transcribe 1 for everything', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen for everything', 'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite (cheapest)' };
 const OPENAI = { 'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-6.2-astra': 'GPT-6.2 Astra (best)', 'gpt-6-luna': 'GPT-6 Luna (cheapest)' };
 function engineReady(kind, id) {
@@ -110,6 +110,17 @@ api.home.onNavigate((arg) => {
 });
 api.meetings.onChange(() => { if (view === 'meetings') go('meetings'); });
 api.settings.onChange((s) => { S = s; renderChip(); showBrand(); });
+/* A newer version: a small note above the engine chip, until Download or Later. */
+function showUpdate(r) {
+  let box = document.getElementById('updateBox');
+  if (!r) { if (box) box.remove(); return; }
+  if (!box) { box = h('div.update-box#updateBox'); document.getElementById('engineChip').before(box); }
+  box.innerHTML = '';
+  box.append(h('b', 'Cocoon Notes ' + r.latest + ' is ready'), h('span', 'You have ' + r.current + '.'),
+    h('div.row', h('button.btn.green.sm', { onclick: () => api.updates.open() }, 'Download'), h('button.btn.ghost.sm', { onclick: () => api.updates.later() }, 'Later')));
+}
+api.updates.onAvailable(showUpdate);
+api.updates.status().then(showUpdate);
 function showBrand() { const t = document.querySelector('.side-top'); t.innerHTML = ''; t.append(brandEl(S.look)); }
 
 /* ── Meetings ── */
@@ -484,7 +495,7 @@ async function models(arg) {
   page.append(choices('write', WRITE, (id) => {
     if (id === 'claude') return h('div', { style: 'display:grid;gap:6px' }, select(S.claudeModel, CLAUDE, (v) => save({ claudeModel: v })),
       h('span.hint', 'If Opus or Sonnet declines a request, Anthropic’s server-side fallback answers with its recommended model in the same call. Dictation clean-up uses Haiku 5.5 for speed.'));
-    if (id === 'gemini') return select(S.geminiWrite, GEM_WRITE, (v) => save({ geminiWrite: v }));
+    if (id === 'gemini') return geminiSub();
     if (id === 'openai') return select(S.openaiModel, OPENAI, (v) => save({ openaiModel: v }));
     if (id === 'local') return localWriteSub();
     if (id === 'openrouter') return openrouterSub();
@@ -514,6 +525,36 @@ async function models(arg) {
     const m = anyHear(S.whisperModel);
     const ready = (S.whisperDownloaded || []).includes(S.whisperModel);
     return h('div.hint', ready ? 'Using ' + (m ? m.name : S.whisperModel) + '. ' : 'Download a hearing model first. ', h('a', { href: '#', onclick: toLibrary('hear') }, 'Open the library ↓'));
+  }
+  /* Gemini: "Newest" follows Google's releases; the list below it comes from
+     Google itself, so a new Gemini appears here without an app update. */
+  function geminiSub() {
+    const nice = (id) => (GEM_WRITE[id] || id.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' ').replace(/\b([a-z])/g, (c) => c.toUpperCase())).replace(/ \(.*\)$/, '');
+    const opts = { newest: 'Newest Gemini (updates itself)', ...GEM_WRITE };
+    if (S.geminiWrite && !opts[S.geminiWrite]) opts[S.geminiWrite] = nice(S.geminiWrite);
+    const sel = select(S.geminiWrite || 'newest', opts, (v) => { save({ geminiWrite: v }); tell(); });
+    const info = h('span.hint', K.gemini ? 'Asking Google for its newest models…' : 'Add your Gemini key in Settings to see every model Google offers you.');
+    let newest = 'gemini-4-carbon';
+    const tell = () => {
+      info.textContent = sel.value === 'newest'
+        ? 'Uses ' + nice(newest) + ' today, and switches by itself when Google releases a newer Gemini.'
+        : 'Stays on ' + nice(sel.value) + '. Pick “Newest Gemini” to move up automatically.';
+    };
+    api.gemini.models().then((r) => {
+      if (!r) return;
+      newest = r.newest || newest;
+      sel.options[0].textContent = 'Newest Gemini (now ' + nice(newest) + ')';
+      const extra = (r.models || []).filter((m) => !GEM_WRITE[m.id] && ![...sel.options].some((o) => o.value === m.id));
+      if (extra.length) {
+        const g = h('optgroup', { label: 'More from Google' });
+        for (const m of extra) g.append(h('option', { value: m.id }, m.name));
+        sel.append(g);
+        sel.value = S.geminiWrite || 'newest';
+      }
+      tell();
+    });
+    if (!K.gemini) tell();
+    return h('div', { style: 'display:grid;gap:6px' }, sel, info);
   }
   /* OpenRouter: pick from its live list, with the price and whether it reads pictures. */
   function openrouterSub() {
@@ -1144,6 +1185,22 @@ async function settingsView(arg) {
     setrow('Start or show meeting notes', '', h('input', { type: 'text', value: S.hotkeys.panel, onchange: (e) => save({ hotkeys: { panel: e.target.value.trim() } }) })),
     setrow('Screenshot during a meeting', '', h('input', { type: 'text', value: S.hotkeys.screenshot, onchange: (e) => save({ hotkeys: { screenshot: e.target.value.trim() } }) })),
     setrow('Open at login', 'Starts quietly in the ' + (mac ? 'menu bar' : 'system tray') + ', ready for dictation.', toggle(S.launchAtLogin, (v) => save({ launchAtLogin: v })))));
+
+  /* Updates: the app asks mycocoon.life which version is on the download page. */
+  const upMsg = h('span.hint');
+  const upRow = h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' });
+  const showUp = (r) => {
+    upRow.innerHTML = '';
+    if (!r) return;
+    if (!r.ok) { upMsg.textContent = r.message; return; }
+    upMsg.textContent = r.newer ? 'Cocoon Notes ' + r.latest + ' is ready. You have ' + r.current + '.' : 'You have the newest version (' + r.current + ').';
+    if (r.newer) upRow.append(h('button.btn.green.sm', { onclick: () => api.updates.open() }, 'Download ' + r.latest));
+  };
+  page.append(h('h2.section', 'Updates'), h('div.card#updates',
+    setrow('Check for updates', 'Once a day the app asks mycocoon.life whether a newer version is out, and tells you. It sends only its version number; nothing downloads by itself.', toggle(S.checkUpdates !== false, (v) => save({ checkUpdates: v }))),
+    setrow('Cocoon Notes ' + S.version, upMsg,
+      h('div.row', { style: 'gap:8px' }, upRow, h('button.btn.ghost.sm', { onclick: async (e) => { e.target.disabled = true; upMsg.textContent = 'Checking…'; showUp(await api.updates.check()); e.target.disabled = false; } }, 'Check now')))));
+  api.updates.status().then((r) => { if (r) showUp(r); else upMsg.textContent = S.updateCheckedAt ? 'Last checked ' + new Date(S.updateCheckedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Not checked yet.'; });
 
   page.append(h('h2.section', 'Privacy'), h('div.card', h('p', { style: 'font-size:13.5px;line-height:1.6' },
     'No bot joins your meetings. Audio is sent in short clips to the hearing model you chose and is not stored by Cocoon; with a local model it never leaves this computer. Transcripts, notes and screenshots are saved only in your meetings folder. Cocoon Cloud keeps no copy of your meetings.')));

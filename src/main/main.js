@@ -18,6 +18,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getSettings, setSettings, setKey, keyStatus } from './store.js';
 import * as engines from './engines.js';
+import * as updates from './updates.js';
 import * as lib from './library.js';
 import * as sys from './system.js';
 import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable, recordKey } from './hotkeys.js';
@@ -338,9 +339,50 @@ function updateTray() {
     { type: 'separator' },
     { label: 'Dictation', type: 'checkbox', checked: s.dictation.enabled, click: (m) => { setSettings({ dictation: { enabled: m.checked } }); applyHotkeys(); } },
     { type: 'separator' },
+    updateInfo ? { label: 'Download Cocoon Notes ' + updateInfo.latest + '…', click: () => shell.openExternal(updates.PAGE) } : null,
+    { label: 'Check for Updates…', click: () => checkForUpdates() },
+    { type: 'separator' },
     { label: 'Quit Cocoon Notes', accelerator: 'CommandOrControl+Q', click: () => { quitting = true; app.quit(); } },
-  ]));
+  ].filter(Boolean)));
 }
+
+/* ── updates ── */
+/* A newer version on mycocoon.life: the tray, the home window and (the first
+   time only) a system notification say so. Downloading is the user's click. */
+let updateInfo = null;
+function announceUpdate(r, first) {
+  updateInfo = r;
+  broadcast('update:available', r);
+  updateTray();
+  if (first && process.env.COCOON_NOTES_TEST !== '1' && Notification.isSupported()) {
+    const n = new Notification({ title: 'Cocoon Notes ' + r.latest + ' is ready', body: 'You have ' + r.current + '. Click to open the download page.' });
+    n.on('click', () => shell.openExternal(updates.PAGE));
+    n.show();
+  }
+}
+/* "Check for Updates…" in the menus: always answers, even when up to date. */
+async function checkForUpdates() {
+  const r = await updates.check();
+  if (r.ok && r.newer) announceUpdate(r, false);
+  const parent = win.home && !win.home.isDestroyed() ? win.home : undefined;
+  const box = r.ok && r.newer
+    ? { type: 'info', message: 'Cocoon Notes ' + r.latest + ' is ready', detail: 'You have ' + r.current + '. Download it from mycocoon.life and open the installer: your meetings, people and settings stay as they are.', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 }
+    : r.ok
+      ? { type: 'info', message: 'You have the newest version', detail: 'Cocoon Notes ' + r.current + ' is the newest version.', buttons: ['OK'] }
+      : { type: 'warning', message: 'Couldn’t check for updates', detail: r.message, buttons: ['OK'] };
+  if (process.env.COCOON_NOTES_TEST === '1') { console.log('[updates] ' + box.message); return r; }
+  const { response } = parent ? await dialog.showMessageBox(parent, box) : await dialog.showMessageBox(box);
+  if (r.ok && r.newer && response === 0) shell.openExternal(updates.PAGE);
+  return r;
+}
+ipcMain.handle('updates:check', async () => { const r = await updates.check(); if (r.ok && r.newer) announceUpdate(r, false); return r; });
+ipcMain.handle('updates:status', () => updateInfo);
+ipcMain.handle('updates:open', () => { shell.openExternal(updates.PAGE); return true; });
+ipcMain.handle('updates:later', () => {
+  if (updateInfo) setSettings({ updateSkip: updateInfo.latest });
+  updateInfo = null; broadcast('update:available', null); updateTray();
+  return true;
+});
 
 /* ── meetings ── */
 async function startMeeting({ title, lang, template }) {
@@ -579,6 +621,7 @@ ipcMain.handle('keys:set', async (_, { name, value }) => {
   return keyStatus();
 });
 ipcMain.handle('keys:test', (_, name) => engines.testKey(name));
+ipcMain.handle('gemini:models', async () => { try { return await engines.geminiModels(); } catch (e) { return { ok: false, message: e.message, models: [] }; } });
 ipcMain.handle('openrouter:models', async () => { try { return { ok: true, models: await engines.openrouterModels() }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('cocoon:signup', async (_, { email }) => {
   setSettings({ cocoonEmail: String(email || '').trim() });
@@ -1250,7 +1293,13 @@ app.whenReady().then(async () => {
   if (isMac) {
     app.setAboutPanelOptions({ applicationName: 'Cocoon Notes', applicationVersion: app.getVersion(), copyright: '© 2026 Cocoon · mycocoon.life · MIT licence', website: 'https://mycocoon.life/notes-app' });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      { role: 'appMenu' },
+      { label: app.name, submenu: [
+        { role: 'about' },
+        { label: 'Check for Updates…', click: () => checkForUpdates() },
+        { type: 'separator' }, { role: 'services' },
+        { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' }, { role: 'quit' },
+      ] },
       { label: 'File', submenu: [
         { label: 'Start meeting notes', accelerator: 'CommandOrControl+Shift+N', click: () => tryStart({}) },
         { label: 'Open meetings folder', click: () => lib.openRoot() },
@@ -1267,5 +1316,6 @@ app.whenReady().then(async () => {
   const s = getSettings();
   if (s.mcp && s.mcp.enabled) { try { installMcp(); } catch { /* Settings shows it */ } }
   if (!process.argv.includes('--hidden')) createHome();
+  updates.startAutoCheck(announceUpdate);
   if (s.firstRun) setSettings({ firstRun: false, dictation: { holdKey: s.dictation.holdKey || defaultHoldKey } });
 });
