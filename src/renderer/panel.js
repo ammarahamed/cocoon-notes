@@ -21,7 +21,7 @@
 import { fillLangSelect, shortName, LANG_NAMES } from './langs.js';
 import { Track, Chunker, wav, RATE } from './audio.js';
 import { LiveStream } from './live.js';
-import { Room, parsePeople, uniquePeople } from './speakers.js';
+import { Room, parsePeople, uniquePeople, NEW, SURE } from './speakers.js';
 import { followLook, brandEl } from './look.js';
 
 const api = window.cocoon;
@@ -725,6 +725,8 @@ async function stop() {
   for (const l of [...waiting]) settleNow(l);
   if (room.tidy().length) relabel();
   await Promise.race([aiPass(true), new Promise((r) => setTimeout(r, 25_000))]).catch(() => {});
+  /* Short bits nobody named join the voice they clearly sound like. */
+  if (room.settle().length) relabel();
   await commit(true);
   await saveMeta();
   if (voiceOn && settings.speakers && settings.speakers.remember) await api.voice.save(room.prints()).catch(() => {});
@@ -1184,19 +1186,35 @@ function nextBar() {
       h('button', { onclick: () => { const v = room.get(b.voice); if (v) (v.no = v.no || new Set()).add(b.name.toLowerCase()); nextBar(); } }, 'No'), close);
   } else {
     const v = room.get(b.voice);
-    el.append(h('span.q', {}, 'New voice, ', h('b', {}, label), v && v.last ? h('i', {}, ' “' + v.last.slice(0, 70) + (v.last.length > 70 ? '…' : '') + '”') : '', ' Who is it?'));
+    const like = soundsLike(b.voice);
+    el.append(h('span.q', {}, 'New voice, ', h('b', {}, label), v && v.last ? h('i', {}, ' “' + v.last.slice(0, 70) + (v.last.length > 70 ? '…' : '') + '”') : '', like ? h('i', {}, ' · sounds like ' + like) : '', ' Who is it?'));
     for (const name of nameChoices(b.voice).slice(0, 6)) el.append(h('button', { onclick: () => { setName(b.voice, name, 'user'); nextBar(); } }, name));
     const input = h('input', { type: 'text', placeholder: el.querySelectorAll('button').length ? 'Someone else' : 'Their name', onkeydown: (e) => { if (e.key === 'Enter' && input.value.trim()) { setName(b.voice, input.value.trim(), 'user'); nextBar(); } } });
     el.append(input, close);
   }
 }
-/* Names a voice could be: people not yet matched to a voice, then Me. */
+/* Names a voice could be. A short bit of speech is most likely someone
+   already heard: the voices it fits come first, closest first (picking one
+   joins them). Then people not yet matched to a voice, then Me, then
+   everyone else already heard. */
 function nameChoices(id) {
-  const taken = new Set(room.list().filter((x) => x.name && room.resolve(id) !== x.id).map((x) => x.name.toLowerCase()));
   const v = room.get(id);
-  const out = room.people.map((p) => p.name).filter((n) => !taken.has(n.toLowerCase()) && !(v && v.no && v.no.has(n.toLowerCase())));
-  if (room.mode === 'room' && !taken.has('me')) out.push('Me');
+  const no = (n) => v && v.no && v.no.has(n.toLowerCase());
+  const heard = room.list().filter((x) => x.name && room.resolve(id) !== x.id);
+  const taken = new Set(heard.map((x) => x.name.toLowerCase()));
+  const fitting = room.short(v) ? room.fits(id).filter((f) => f.voice.name && room.canJoin(id, f.voice.id)).map((f) => f.voice.name) : [];
+  const out = [...fitting];
+  const add = (n) => { if (n && !no(n) && !out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n); };
+  for (const p of room.people) if (!taken.has(p.name.toLowerCase())) add(p.name);
+  if (room.mode === 'room' && !taken.has('me')) add('Me');
+  for (const x of heard.sort((a, b) => b.seconds - a.seconds)) add(x.name);
   return out;
+}
+/* For a short bit: the named voice it clearly sounds like, or ''. */
+function soundsLike(id) {
+  if (!room.short(id)) return '';
+  const f = room.fits(id);
+  return f[0] && f[0].voice.name && f[0].sim >= NEW && (!f[1] || f[0].sim - f[1].sim >= 2 * SURE) ? f[0].voice.name : '';
 }
 function askAboutNewVoice() {
   if (!M || barNow) return;
@@ -1300,21 +1318,25 @@ async function aiPass(final) {
   try {
     const voices = room.list().filter((v) => used.has(v.id)).map((v) => room.key(v.id) + ': ' + (v.name
       ? (v.name === 'Me' ? 'Me, the person taking the notes' : v.name) + (v.source === 'user' ? ' (set by the user)' : ' (named from the conversation)')
-      : room.label(v.id) === 'Me' ? 'Me, the person taking the notes (set by the user)' : 'not named yet')).join('\n');
+      : room.label(v.id) === 'Me' ? 'Me, the person taking the notes (set by the user)' : 'not named yet') +
+      (!v.name && room.short(v) ? ' (short: ' + Math.max(1, Math.round(v.seconds)) + ' s of speech)' : '')).join('\n');
     const transcript = spoken.slice(-150).map((l) => '[' + mmss(l.t) + '] ' + room.key(l.voice) + ': ' + l.text).join('\n');
     const r = await api.meeting.speakers({ id: M.id, transcript, voices });
     if (!r.ok) { aiSeen = 0; return; }                 // try again next minute
     const given = new Set();
     for (const a of r.assign || []) {
       const v = room.byKey(a.voice);
-      if (!v || v.name || v.fallback || given.has(a.name.toLowerCase()) || (v.no && v.no.has(a.name.toLowerCase()))) continue;
-      if (room.list().some((x) => x.name && x.name.toLowerCase() === a.name.toLowerCase())) continue;
-      given.add(a.name.toLowerCase());
+      if (!v || v.name || v.fallback || (v.no && v.no.has(a.name.toLowerCase()))) continue;
+      /* A name already on a voice: only a short bit that fits that voice
+         may join it (a quick reply split off by the voice system). */
+      const holder = room.list().find((x) => x.name && x.name.toLowerCase() === a.name.toLowerCase());
+      if (holder ? !room.canJoin(v.id, holder.id) : given.has(a.name.toLowerCase())) continue;
+      if (!holder) given.add(a.name.toLowerCase());
       if (a.confidence >= 0.8) {
         const was = room.label(v.id);
-        room.name(v.id, a.name, 'ai', a.why || 'from the conversation');
+        const kept = room.name(v.id, a.name, 'ai', a.why || 'from the conversation');
         relabel(); showPeople(); saveMeta();
-        bar({ kind: 'done', voice: v.id, name: a.name, why: a.why || 'from the conversation', was });
+        bar({ kind: 'done', voice: kept || v.id, name: a.name, why: (holder ? 'joined: ' : '') + (a.why || 'from the conversation'), was });
       } else if (a.confidence >= 0.55) bar({ kind: 'ask', voice: v.id, name: a.name, why: a.why || 'from the conversation' });
     }
   } catch { aiSeen = 0; } finally { aiBusy = false; }

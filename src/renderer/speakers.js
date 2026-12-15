@@ -23,6 +23,9 @@ export const MATCH = 0.45;     // this close or closer: the same voice
 export const NEW = 0.3;        // a turn this far from every voice is someone new
 export const MERGE = 0.62;     // two voices this close are one person heard twice
 export const KNOWN = 0.5;      // a remembered voice from an earlier meeting
+export const SURE = 0.08;      // the best match must beat the next person by this much
+export const SHORT = 12;       // a voice with less speech than this (seconds) is still rough
+export const ANCHOR = 20;      // a voice with this much speech, or a name, is well learned
 
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 const norm = (v) => { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
@@ -72,9 +75,10 @@ export class Room {
     let v = null;
     if (best && bestS >= MATCH) v = best;
     else {
-      const k = this.recall(emb);
+      const k = this.recall(emb, track);
       if (k) v = k.voice || this.create(track, null, 0, { name: k.name, source: 'memory', why: 'recognised from an earlier meeting' });
-      else if (best && (seconds < 1.2 || bestS >= NEW)) v = best;
+      /* A turn under two seconds is too short to tell a new person by. */
+      else if (best && (seconds < 2 || bestS >= NEW)) v = best;
       else v = this.create(track, null, 0);
     }
     /* Learn the voice, giving long turns more weight, so it adapts to the room. */
@@ -84,13 +88,59 @@ export class Room {
     return v;
   }
   /* A remembered voice (voice memory on): only a confident match counts,
-     and its name goes on the voice it matches. */
-  recall(emb) {
-    let best = null, bestS = KNOWN;
-    for (const k of this.known) { const s = dot(norm(k.emb), emb); if (s > bestS) { bestS = s; best = k; } }
-    if (!best) return null;
+     clearly closer than any other remembered person, and its name goes on
+     the voice it matches. On a call, your own voice coming back through the
+     speakers is never taken for you. */
+  recall(emb, track) {
+    const byName = new Map();
+    for (const k of this.known) {
+      if (this.mode === 'call' && track === 'them' && /^me$/i.test(k.name)) continue;
+      const s = dot(norm(k.emb), emb), key = k.name.toLowerCase();
+      if (!byName.has(key) || s > byName.get(key).s) byName.set(key, { k, s });
+    }
+    const [first, second] = [...byName.values()].sort((a, b) => b.s - a.s);
+    if (!first || first.s < KNOWN || (second && first.s - second.s < SURE)) return null;
+    const best = first.k;
     const holder = this.list().find((v) => v.name.toLowerCase() === best.name.toLowerCase());
     return { name: best.name, voice: holder || null };
+  }
+
+  /* ── does a short voice fit someone already heard? ──
+     Short or noisy bits of speech (a quick "yes", a laugh, two people at
+     once) can split off as a voice of their own. These helpers say which
+     well-learned voice such a bit sounds most like, and whether joining
+     them fits: the target must be the closest well-learned voice, or nearly. */
+  short(v) { v = typeof v === 'string' ? this.get(v) : v; return !!v && !v.fallback && v.seconds < SHORT; }
+  anchor(v) { return !!v && !!v.sum && !v.fallback && (!!v.name || v.seconds >= ANCHOR); }
+  fits(id) {
+    const v = this.get(id);
+    if (!v || !v.sum) return [];
+    const c = this.centroid(v);
+    return this.list(v.track).filter((x) => x !== v && this.anchor(x)).map((x) => ({ voice: x, sim: dot(c, this.centroid(x)) })).sort((a, b) => b.sim - a.sim);
+  }
+  canJoin(id, into) {
+    const v = this.get(id), t = this.get(into);
+    if (!v || !t || v === t || !this.short(v) || !this.anchor(t) || v.track !== t.track) return false;
+    if (v.name && v.source === 'user') return false;
+    const f = this.fits(v.id);
+    if (!f.length || !v.sum) return true;            /* no fingerprint to go against */
+    const mine = f.find((x) => x.voice === t);
+    return !!mine && f[0].sim - mine.sim < SURE;
+  }
+  /* At the end: a short voice nobody named joins the voice it clearly sounds
+     like. Returns the joins made, as { from, into, name }. */
+  settle() {
+    const done = [];
+    for (const v of this.list()) {
+      if (!this.short(v) || v.name || !v.sum || !v.lines) continue;
+      const f = this.fits(v.id);
+      if (!f.length || f[0].sim < NEW || (f[1] && f[0].sim - f[1].sim < 2 * SURE)) continue;
+      const into = f[0].voice;
+      const name = this.label(into.id);
+      this.merge(v.id, into.id);
+      done.push({ from: v.id, into: into.id, name });
+    }
+    return done;
   }
 
   /* Engine turns for one clip → pieces to transcribe, each with its voice.
@@ -166,9 +216,13 @@ export class Room {
     if (auto && v.no && v.no.has(name.toLowerCase())) return v.id;
     const other = this.list().find((x) => x !== v && x.name && x.name.toLowerCase() === name.toLowerCase());
     if (other) {
-      /* The name is on another voice already. You saying so joins them;
-         a clue or the AI never does (tidy() joins voices that really match). */
-      if (auto) return v.id;
+      /* The name is on another voice already. You saying so joins them. A
+         clue or the AI joins them only when this voice is a short bit that
+         fits that person's voice (tidy() joins voices that really match). */
+      if (auto) {
+        if (!this.canJoin(v.id, other.id)) return v.id;
+        return this.merge(v.id, other.id).id;
+      }
       v = this.merge(v.id, other.id);
     }
     v.name = name; v.source = source; v.why = why;
@@ -204,7 +258,11 @@ export class Room {
         outer: for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
           const a = vs[i], b = vs[j];
           if (a.name && b.name && a.name.toLowerCase() !== b.name.toLowerCase()) continue;
-          if (dot(this.centroid(a), this.centroid(b)) < MERGE) continue;
+          const sim = dot(this.centroid(a), this.centroid(b));
+          /* A short bit joins a well-learned voice at the bar a single turn
+             would (MATCH); two grown voices need to be much closer (MERGE). */
+          const bit = (this.short(a) && !a.name && this.anchor(b)) || (this.short(b) && !b.name && this.anchor(a));
+          if (sim < (bit ? MATCH : MERGE)) continue;
           const keep = (a.name && !b.name) || (!(b.name && !a.name) && a.seconds >= b.seconds) ? a : b;
           const drop = keep === a ? b : a;
           this.merge(drop.id, keep.id); done.push([drop.id, keep.id]); again = true; break outer;
@@ -338,9 +396,18 @@ export class Room {
   summary() {
     return this.list().filter((v) => v.lines > 0).map((v) => ({ id: v.id, label: this.label(v.id), name: v.name, source: v.source, why: v.why, track: v.track, seconds: Math.round(v.seconds), lines: v.lines }));
   }
-  /* Named voices to remember, when voice memory is on: { name, emb }. */
+  /* Voices to remember, when voice memory is on: { name, emb }. Only names
+     that are sure (set by you, recognised from before, or a direct clue,
+     never an AI guess) and voices heard long enough to be well learned. On
+     a call, the main voice on your microphone is you. */
   prints() {
-    return this.list().filter((v) => v.name && v.sum && v.seconds >= 6).map((v) => ({ name: v.name, emb: this.centroid(v) }));
+    const out = this.list().filter((v) => v.name && v.sum && v.seconds >= ANCHOR && v.source !== 'ai' && !/^speaker \d+$/i.test(v.name))
+      .map((v) => ({ name: v.name, emb: this.centroid(v) }));
+    if (this.mode === 'call' && !out.some((p) => /^me$/i.test(p.name))) {
+      const mine = this.list('me').filter((v) => !v.name && v.sum && !v.fallback && v.seconds >= ANCHOR).sort((a, b) => b.seconds - a.seconds)[0];
+      if (mine) out.push({ name: 'Me', emb: this.centroid(mine) });
+    }
+    return out;
   }
 }
 

@@ -1172,14 +1172,14 @@ async function settingsView(arg) {
   async function showKnown() {
     const list = await api.voice.list().catch(() => []);
     known.innerHTML = '';
-    if (!list.length) { known.append(h('p.hint', sp.remember ? 'No voices remembered yet. Voices you name in a meeting are kept when it ends.' : 'Nothing is remembered.')); return; }
+    if (!list.length) { known.append(h('p.hint', sp.remember ? 'No voices remembered yet. Your own voice, and each voice you name in a meeting, is kept when it ends.' : 'Nothing is remembered.')); return; }
     for (const v of list) known.append(h('div.setrow', h('div.lbl', h('b', v.name), h('span', 'Heard in ' + v.meetings + (v.meetings === 1 ? ' meeting' : ' meetings'))),
       h('button.btn.sm', { onclick: async () => { await api.voice.forget(v.name); showKnown(); } }, 'Forget')));
     known.append(h('div.row', { style: 'margin-top:6px' }, h('button.btn.ghost.sm', { onclick: async () => { if (confirm('Forget every remembered voice? This can’t be undone.')) { await api.voice.forget(''); showKnown(); } } }, 'Forget all voices')));
   }
   page.append(h('h2.section', 'Speakers'), h('div.card',
     setrow('Tell speakers apart by voice', 'Labels each person in the transcript, on a call or around one microphone in a room. Runs on this computer; the voice model (33 MB) downloads once.', toggle(sp.separate !== false, (v) => save({ speakers: { ...sp, separate: v } }).then(() => { sp.separate = v; }))),
-    setrow('Remember voices between meetings', 'Keeps a voice print (a list of numbers, never a recording) for each person you name, so they are recognised next time. Off by default; ask people before you turn it on.', toggle(!!sp.remember, (v) => save({ speakers: { ...sp, remember: v } }).then(() => { sp.remember = v; showKnown(); }))),
+    setrow('Remember voices between meetings', 'Keeps a voice print (a list of numbers, never a recording) for you and for each person you name, so they are recognised next time. Only sure names are learned (yours, or a clear clue like someone introducing themselves; never a guess), and a print only learns from a meeting where the voice fits it. Off by default; ask people before you turn it on.', toggle(!!sp.remember, (v) => save({ speakers: { ...sp, remember: v } }).then(() => { sp.remember = v; showKnown(); }))),
     known,
     h('p.hint', 'Voice prints stay in this app’s data folder and are never uploaded. Names, not voice prints, are sent with the transcript when notes are written.')));
   showKnown();

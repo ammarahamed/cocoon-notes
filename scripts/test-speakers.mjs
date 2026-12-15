@@ -84,5 +84,56 @@ const next = new Room({ mode: 'room', known });
 const p = next.pieces('me', fx.clips[2].turns, fx.clips[2].seconds);
 ok(p.some((x) => next.label(x.voice) === 'Priyangani'), 'voice memory recognises Priyangani in a new meeting');
 
+/* 9. Short bits that split off (a quick yes, a laugh, two people at once)
+   join the person they fit, and only them. Two people in a room: Rishi's
+   voice is named Antonio, Karen's is Me. */
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+const unit = (v) => { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
+const noise = () => unit(Array.from({ length: 256 }, rnd));
+const mix = (v, a) => { const r = noise(); return unit(v.map((x, i) => a * x + r[i])); };
+const turnsOf = (who) => fx.clips.flatMap((c) => c.turns).filter((t) => t.truth === who && t.emb);
+const two = new Room({ mode: 'room', people: parsePeople('Antonio\nAyyash') });
+for (const t of turnsOf('Rishi')) two.match('me', t.emb, t.end - t.start);
+for (const t of turnsOf('Karen')) two.match('me', t.emb, t.end - t.start);
+const [ant, me] = two.list('me');
+ant.seconds = me.seconds = 300;  /* as after a long meeting */
+two.name(ant.id, 'Antonio', 'user'); two.name(me.id, 'Me', 'user');
+const rishi = two.centroid(ant);
+const karenC = two.centroid(me);
+const bit = two.match('me', unit(mix(rishi, 0.2).map((x, i) => x - 0.12 * karenC[i])), 2.5); bit.lines = 1;
+ok(bit !== ant && bit !== me, 'a rough 2.5 s bit splits off as a voice of its own (' + two.label(bit.id) + ')');
+ok(two.fits(bit.id)[0].voice === ant, 'it sounds most like Antonio (' + two.fits(bit.id).map((f) => two.label(f.voice.id) + ' ' + f.sim.toFixed(2)).join(', ') + ')');
+two.name(bit.id, 'Me', 'ai', 'test');
+ok(two.resolve(bit.id) === bit.id && !bit.name, 'the AI cannot put it on Me: it sounds like Antonio, not Me');
+two.name(bit.id, 'Antonio', 'ai', 'answered when asked');
+ok(two.resolve(bit.id) === ant.id, 'the AI can put it on Antonio: it fits his voice, so it joins him');
+const close2 = two.match('me', mix(rishi, 0.29), 3); close2.lines = 1;
+const far = two.create('me', null, 0); far.sum = noise(); far.n = 1; far.seconds = 4; far.lines = 2;
+const near = two.create('me', null, 0); near.sum = mix(rishi, 0.5); near.n = 1; near.seconds = 3; near.lines = 1;
+const settled = two.settle();
+ok(two.resolve(near.id) === ant.id, 'at the end, a short voice that clearly sounds like Antonio joins him');
+ok(two.resolve(far.id) === far.id, 'a short voice that sounds like nobody stays on its own (' + two.label(far.id) + ')');
+ok(settled.every((d) => d.name === 'Antonio'), 'every join at the end went to the voice it fits: ' + settled.map((d) => d.name).join(', '));
+const grown = two.create('me', null, 0); grown.sum = mix(rishi, 0.25); grown.n = 5; grown.seconds = 40; grown.lines = 9;
+two.name(grown.id, 'Antonio', 'ai', 'test');
+ok(two.resolve(grown.id) === grown.id, 'a long voice is never joined to someone on a guess');
+
+/* 10. Remembering voices only when it fits. */
+const twins = new Room({ mode: 'room', known: [{ name: 'Kasun', emb: rishi }, { name: 'Nimal', emb: mix(rishi, 3) }] });
+ok(!twins.recall(rishi, 'me'), 'two remembered voices too alike: neither is guessed');
+const one = new Room({ mode: 'room', known: [{ name: 'Kasun', emb: rishi }, { name: 'Nimal', emb: noise() }] });
+ok((one.recall(rishi, 'me') || {}).name === 'Kasun', 'one clear match is recognised');
+const echoCall = new Room({ mode: 'call', known: [{ name: 'Me', emb: rishi }] });
+ok(!echoCall.recall(rishi, 'them'), 'on a call, your own voice from the speakers is never taken for you');
+const learnt = two.prints().map((p) => p.name);
+ok(learnt.includes('Antonio') && learnt.includes('Me') && !learnt.includes('Speaker 3'), 'learned: ' + learnt.join(', '));
+const guessed = new Room({ mode: 'room' });
+const g = guessed.match('me', rishi, 30); guessed.name(g.id, 'Ayyash', 'ai', 'test');
+ok(!guessed.prints().length, 'an AI guess is never learned as someone’s voice');
+const callRoom = new Room({ mode: 'call' });
+const mic = callRoom.match('me', rishi, 30);
+ok(callRoom.prints().some((p) => p.name === 'Me'), 'on a call, the main voice on your microphone is learned as Me');
+
 console.log(bad ? bad + ' failed' : 'all passed');
 process.exit(bad ? 1 : 0);

@@ -734,6 +734,11 @@ ipcMain.handle('voices:save', (_, prints) => {
     if (!p || !p.name || !Array.isArray(p.emb) || p.emb.length !== 256 || /^speaker \d+$/i.test(p.name)) continue;
     const old = list.find((v) => v.name.toLowerCase() === p.name.toLowerCase());
     if (old) {
+      /* Only a voice that fits the one remembered is blended in. One that
+         doesn't was most likely put on the wrong person in this meeting:
+         learning it would spoil the print, so it is left out. */
+      const n0 = Math.hypot(...old.emb) || 1, n1 = Math.hypot(...p.emb) || 1;
+      if (old.emb.reduce((a, x, i) => a + x * p.emb[i], 0) / (n0 * n1) < 0.4) { old.skipped = (old.skipped || 0) + 1; continue; }
       /* Blend in the new meeting, so the print follows the voice over time. */
       const w = Math.min(old.meetings || 1, 4);
       old.emb = old.emb.map((x, i) => (x * w + p.emb[i]) / (w + 1));
