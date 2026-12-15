@@ -14,6 +14,7 @@ import { getSettings, getKey } from './store.js';
 import * as P from '../shared/_notetaker_prompts.js';
 import { TEMPLATE_BY_ID } from '../shared/_notetaker_templates.js';
 import { pickNewest, writingModels, GEMINI_NEWEST_NOW } from '../shared/_gemini_newest.js';
+import { pickNewestGpt, pickNewestClaude, gptModels, claudeModels, gptName, claudeName, GPT_NEWEST_NOW, CLAUDE_NEWEST_NOW } from '../shared/_newest_models.js';
 
 /* Tests may point at a local copy of the endpoint; a normal run never can. */
 const COCOON_API = (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_API) || 'https://mycocoon.life/api/notetaker';
@@ -95,22 +96,58 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
   throw new EngineError('Gemini could not answer: ' + errs.join(' | '), 'gemini_failed');
 }
 
-/* Google's list of the models this key can use, kept six hours. It decides
-   what "Newest Gemini" means today and fills the Models screen, so a new
-   Gemini shows up and is used without an app update. */
-let gemList = null;
-async function geminiList() {
-  if (gemList && Date.now() - gemList.at < 6 * 3600_000) return gemList.models;
-  const key = await getKey('gemini');
+/* Each service's own list of the models a key can use, kept six hours (and
+   forgotten when the key changes). It decides what "Newest Gemini", "Newest
+   GPT" and "Newest Claude" mean today and fills the Models screen, so a new
+   model shows up and is used without an app update. */
+const modelLists = {};
+async function listFor(keyName, read) {
+  /* Tests hand in the services' lists from a file, so no real key is needed. */
+  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_MODEL_LISTS) {
+    try { return JSON.parse((await import('node:fs')).readFileSync(process.env.COCOON_NOTES_MODEL_LISTS, 'utf8'))[keyName] || null; } catch { return null; }
+  }
+  const key = await getKey(keyName);
   if (!key) return null;
+  const tag = key.length + ':' + key.slice(-6);
+  const c = modelLists[keyName];
+  if (c && c.tag === tag && Date.now() - c.at < 6 * 3600_000) return c.models;
   try {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) return null;
-    const models = (((await r.json()) || {}).models || []).filter((m) => m && /^models\/gemini-/.test(String(m.name || '')));
-    gemList = { at: Date.now(), models };
+    const models = await read(key);
+    if (!Array.isArray(models)) return null;
+    modelLists[keyName] = { at: Date.now(), tag, models };
     return models;
   } catch { return null; }
 }
+const geminiList = () => listFor('gemini', async (key) => {
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) return null;
+  return (((await r.json()) || {}).models || []).filter((m) => m && /^models\/gemini-/.test(String(m.name || '')));
+});
+const openaiList = () => listFor('openai', async (key) => {
+  const r = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) return null;
+  return (((await r.json()) || {}).data || []).filter((m) => m && typeof m.id === 'string');
+});
+const claudeList = () => listFor('anthropic', async (key) => {
+  const out = [];
+  for await (const m of new Anthropic({ apiKey: key, timeout: 10_000, maxRetries: 1 }).models.list({ limit: 1000 })) {
+    out.push({ id: m.id, display_name: m.display_name });
+    if (out.length >= 500) break;
+  }
+  return out;
+});
+/* The model to write with: the one chosen, or today's newest. */
+async function openaiModel() {
+  const s = getSettings();
+  return s.openaiModel === 'newest' || !s.openaiModel ? (pickNewestGpt(await openaiList() || []) || GPT_NEWEST_NOW) : s.openaiModel;
+}
+async function claudeModel() {
+  const s = getSettings();
+  return s.claudeModel === 'newest' || !s.claudeModel ? (pickNewestClaude(await claudeList() || []) || CLAUDE_NEWEST_NOW) : s.claudeModel;
+}
+/* A model a service has retired answers 404 (or 400 naming the model):
+   then the next one in the chain writes the notes instead. */
+const retired = (e) => e && (e.status === 404 || (e.status === 400 && /model|retention/i.test(e.message || '')));
 /* The writing chain: the chosen model (or today's newest), then the others. */
 async function geminiWriteChain() {
   const s = getSettings();
@@ -121,6 +158,16 @@ async function geminiWriteChain() {
 export async function geminiModels() {
   const list = await geminiList();
   return { ok: !!list, newest: (list && pickNewest(list)) || GEMINI_NEWEST_NOW, models: list ? writingModels(list) : [] };
+}
+export async function openaiModels() {
+  const list = await openaiList();
+  const newest = (list && pickNewestGpt(list)) || GPT_NEWEST_NOW;
+  return { ok: !!list, newest, newestName: gptName(newest), models: list ? gptModels(list) : [] };
+}
+export async function claudeModelList() {
+  const list = await claudeList();
+  const newest = (list && pickNewestClaude(list)) || CLAUDE_NEWEST_NOW;
+  return { ok: !!list, newest, newestName: claudeName(newest), models: list ? claudeModels(list) : [] };
 }
 
 /* Gemini Transcribe 1, on the Interactions API. */
@@ -201,11 +248,13 @@ async function claude(model, system, text, images, maxTokens) {
     ...(images || []).map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })),
     { type: 'text', text },
   ];
-  /* Opus and Sonnet 5.5 re-run a declined request on Anthropic's
-     recommended fallback model inside the same call. */
-  const withFallback = /^claude-(opus|sonnet)-5-5/.test(model);
+  /* Fable 5.2 and Opus and Sonnet 5.5 re-run a declined request on
+     Anthropic's recommended fallback model inside the same call. */
+  const withFallback = /^claude-((opus|sonnet)-5-5|fable-5-2)/.test(model);
   try {
     const params = { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content }] };
+    /* Fable thinks hard by default; notes don't need its longest turns. */
+    if (/^claude-fable-/.test(model)) params.output_config = { effort: 'medium' };
     const stream = withFallback
       ? anthropic.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
       : anthropic.messages.stream(params);
@@ -231,7 +280,14 @@ async function write({ system, text, images, maxTokens = 4096, fast = false, mus
   }
   switch (engine || s.write) {
     case 'claude':
-      return claude(fast ? 'claude-haiku-5-5' : s.claudeModel, system, text, images, fast ? 2048 : Math.max(maxTokens, 8192));
+      if (fast) return claude('claude-haiku-5-5', system, text, images, 2048);
+      {
+        const first = await claudeModel();
+        try { return await claude(first, system, text, images, Math.max(maxTokens, 8192)); } catch (e) {
+          if (first === CLAUDE_NEWEST_NOW || !retired(e)) throw e;
+          return claude(CLAUDE_NEWEST_NOW, system, text, images, Math.max(maxTokens, 8192));
+        }
+      }
     case 'gemini': {
       const parts = (images || []).map((d) => ({ inlineData: { mimeType: 'image/jpeg', data: d } }));
       parts.push({ text });
@@ -240,7 +296,15 @@ async function write({ system, text, images, maxTokens = 4096, fast = false, mus
     }
     case 'openai':
       if (!await getKey('openai')) throw new EngineError('Add your OpenAI API key in Settings › Models.', 'no_key');
-      return chat('https://api.openai.com/v1', await getKey('openai'), fast ? 'gpt-6-luna' : s.openaiModel, system, text, images, maxTokens, mustSee);
+      if (fast) return chat('https://api.openai.com/v1', await getKey('openai'), 'gpt-6-luna', system, text, images, maxTokens, mustSee);
+      {
+        const chain = [...new Set([await openaiModel(), 'gpt-6.2-sol', 'gpt-6-luna'])];
+        for (let i = 0; ; i++) {
+          try { return await chat('https://api.openai.com/v1', await getKey('openai'), chain[i], system, text, images, maxTokens, mustSee); } catch (e) {
+            if (i === chain.length - 1 || !retired(e)) throw e;
+          }
+        }
+      }
     case 'openrouter': {
       const key = await getKey('openrouter');
       if (!key) throw new EngineError('Add your OpenRouter key in Settings › Your own API keys.', 'no_key');
@@ -585,7 +649,7 @@ export async function research({ question, context, lang, also }) {
       const r = await cocoon('research', { question, context, also, lang: lang || s.lang }, 60_000);
       return done(r.answer, r.sources, r.searched);
     }
-    case 'claude': return claudeResearch(s.claudeModel, system, text, done);
+    case 'claude': return claudeResearch(await claudeModel(), system, text, done);
     case 'gemini': {
       const r = await geminiGenerate(await geminiWriteChain(), system, [{ text }], { maxTokens: 2048, tools: [{ google_search: {} }], timeoutMs: 50_000 });
       const g = r.grounding || {};
@@ -594,7 +658,7 @@ export async function research({ question, context, lang, also }) {
     case 'openai': {
       const key = await getKey('openai');
       if (!key) throw new EngineError('Add your OpenAI API key in Settings › Models.', 'no_key');
-      return responsesResearch('https://api.openai.com/v1', key, s.openaiModel, system, text, [{ type: 'web_search', search_context_size: 'low' }], {}, done);
+      return responsesResearch('https://api.openai.com/v1', key, await openaiModel(), system, text, [{ type: 'web_search', search_context_size: 'low' }], {}, done);
     }
     case 'openrouter': {
       const key = await getKey('openrouter');
@@ -629,7 +693,7 @@ async function claudeResearch(model, system, text, done) {
   const anthropic = new Anthropic({ apiKey });
   const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3 }];
   const messages = [{ role: 'user', content: text }];
-  const withFallback = /^claude-(opus|sonnet)-5-5/.test(model);
+  const withFallback = /^claude-((opus|sonnet)-5-5|fable-5-2)/.test(model);
   const sources = [], searched = [];
   let msg, container = null;
   try {
@@ -743,10 +807,10 @@ export async function openrouterModels() {
     const outs = (m.architecture && m.architecture.output_modalities) || null;
     const p = m.pricing || {};
     const perM = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) * 1e6 : null);
-    return { id: m.id.slice(0, 120), name: String(m.name || m.display_name || m.id).slice(0, 120),
+    return { id: m.id.slice(0, 120), name: String(m.name || m.display_name || m.id).slice(0, 120), created: Number(m.created) || 0,
       images: ins ? ins.includes('image') : null, text: outs ? outs.includes('text') : true,
       inPrice: perM(p.prompt), outPrice: perM(p.completion), context: m.context_length || m.max_input_tokens || null };
-  }).filter((m) => m.text !== false);
+  }).filter((m) => m.text !== false).sort((a, b) => b.created - a.created);
   orModels = { at: Date.now(), list };
   return list;
 }

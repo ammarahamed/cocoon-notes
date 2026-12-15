@@ -40,5 +40,20 @@ if (!/Me:/.test(sys) || !/MY NOTES/.test(sys)) { bad++; console.error('✗ notes
   for (const [list, want] of cases) { const got = G.pickNewest(list); if (got !== want) { bad++; console.error('✗ pickNewest gave ' + got + ', wanted ' + want); } }
   if (G.writingModels(today).some((m) => /live|latest|preview|transcribe/.test(m.id))) { bad++; console.error('✗ writingModels lists a model that does not write'); }
 }
+/* "Newest GPT" and "Newest Claude". */
+{
+  const N = await import('../src/shared/_newest_models.js');
+  const gpt = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6-cyber', 'gpt-live-1.1', 'gpt-transcribe', 'gpt-image-2.6-flare', 'gpt-6.2-sol-2026-11-17'].map((id) => ({ id }));
+  const cl = ['claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-haiku-4-5-20251001'].map((id) => ({ id }));
+  const want = [
+    [N.pickNewestGpt(gpt), 'gpt-6.3-astra'], [N.pickNewestGpt([...gpt, { id: 'gpt-7-luna' }]), 'gpt-7-luna'],
+    [N.pickNewestGpt([...gpt, { id: 'gpt-7-cyber' }]), 'gpt-6.3-astra'], [N.pickNewestGpt([]), ''],
+    [N.pickNewestClaude(cl), 'claude-opus-5-5'], [N.pickNewestClaude([...cl, { id: 'claude-opus-6' }, { id: 'claude-fable-6' }]), 'claude-opus-6'],
+    [N.gptName('gpt-6.3-astra'), 'GPT-6.3 Astra'], [N.claudeName('claude-opus-5-5'), 'Claude Opus 5.5'],
+    [N.gptModels(gpt).map((m) => m.id).join(), 'gpt-6.3-astra,gpt-6.2-astra,gpt-6.2-sol,gpt-6.1-terra,gpt-6-luna'],
+    [N.claudeModels(cl).some((m) => /mythos|2025/.test(m.id)), false],
+  ];
+  for (const [got, w] of want) if (got !== w) { bad++; console.error('✗ newest models: got ' + got + ', wanted ' + w); }
+}
 console.log(bad ? bad + ' problem(s)' : '✓ ' + files.length + ' files, prompts and templates OK');
 process.exit(bad ? 1 : 0);

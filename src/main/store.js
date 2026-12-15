@@ -13,9 +13,9 @@ const DEFAULTS = {
   hear: 'cocoon',              // cocoon | gemini | elevenlabs | openai | custom | local
   geminiHear: 'auto',          // auto | gemini-transcribe-1 | gemini-4-hydrogen | gemini-3.5-flash-lite
   write: 'cocoon',             // cocoon | claude | gemini | openai | openrouter | custom | local
-  claudeModel: 'claude-opus-5-5',
+  claudeModel: 'newest', // newest (the newest Opus, follows Anthropic's releases) | a Claude model id
   geminiWrite: 'newest',       // newest (follows Google's releases) | a Gemini model id
-  openaiModel: 'gpt-6.2-sol',
+  openaiModel: 'gpt-6.2-sol', // newest (follows OpenAI's releases) | a GPT model id; Sol by default, since the newest Astra costs four times as much
   openaiHear: 'gpt-transcribe',
   localBase: 'http://localhost:11434/v1',
   localModel: 'qwen3.5:9b',

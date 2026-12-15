@@ -59,17 +59,27 @@ const HEAR = {
 };
 const WRITE = {
   cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code.', key: 'cocoonCode' },
-  claude: { name: 'Claude (your key)', blurb: 'Opus 5.5, Sonnet 5.5 or Haiku 5.5. The most careful notes and the best at following your template.', key: 'anthropic' },
+  claude: { name: 'Claude (your key)', blurb: 'The newest Claude Opus by default, or Fable, Sonnet or Haiku. The most careful notes and the best at following your template.', key: 'anthropic' },
   gemini: { name: 'Gemini (your key)', blurb: 'The newest Gemini by default, and it moves up when Google releases a new one. Strong on Sinhala and Tamil notes.', key: 'gemini' },
-  openai: { name: 'OpenAI (your key)', blurb: 'GPT-6.2 Sol by default.', key: 'openai' },
+  openai: { name: 'ChatGPT models (your OpenAI key)', blurb: 'GPT-6.2 Sol by default, GPT-6.3 Astra for the hardest meetings, or the newest GPT as it comes out.', key: 'openai' },
   openrouter: { name: 'OpenRouter (your key)', blurb: 'One key for hundreds of models: Claude, Gemini, GPT, Llama, Mistral and more. You pay OpenRouter.', key: 'openrouter' },
   custom: { name: 'Any OpenAI-compatible service', blurb: 'Together, Groq, Mistral, Azure, your company’s own server… a web address, a model and a key.', key: 'custom' },
   local: { name: 'On this computer (Ollama or LM Studio)', blurb: 'Private and offline. Needs a recent Mac or a PC with a good graphics card.', key: null },
 };
-const CLAUDE = { 'claude-opus-5-5': 'Claude Opus 5.5 (best)', 'claude-sonnet-5-5': 'Claude Sonnet 5.5 (fast)', 'claude-haiku-5-5': 'Claude Haiku 5.5 (fastest, cheapest)' };
+const CLAUDE = { 'claude-fable-5-2': 'Claude Fable 5.2 (most capable, slower, twice the price)', 'claude-opus-5-5': 'Claude Opus 5.5 (best everyday)', 'claude-sonnet-5-5': 'Claude Sonnet 5.5 (fast)', 'claude-haiku-5-5': 'Claude Haiku 5.5 (fastest, cheapest)' };
 const GEM_WRITE = { 'gemini-4-carbon': 'Gemini 4 Carbon (most capable)', 'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen (faster)', 'gemini-3.8-flash': 'Gemini 3.8 Flash (cheapest)' };
 const GEM_HEAR = { auto: 'Automatic (Transcribe 1 for English, Gemini 4 for the rest)', 'gemini-transcribe-1': 'Gemini Transcribe 1 for everything', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen for everything', 'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite (cheapest)' };
-const OPENAI = { 'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-6.2-astra': 'GPT-6.2 Astra (best)', 'gpt-6-luna': 'GPT-6 Luna (cheapest)' };
+const OPENAI = { 'gpt-6.3-astra': 'GPT-6.3 Astra (most capable, four times the price of Sol)', 'gpt-6.2-sol': 'GPT-6.2 Sol (everyday)', 'gpt-6.1-terra': 'GPT-6.1 Terra (faster)', 'gpt-6-luna': 'GPT-6 Luna (cheapest)' };
+/* What each "Newest" choice follows, and its pick on 15 Dec 2026. */
+const pretty = (id) => String(id).replace(/ \(.*\)$/, '');
+const NEWEST = {
+  gemini: { saveKey: 'geminiWrite', known: GEM_WRITE, label: 'Gemini', who: 'Google', key: 'gemini', now: 'gemini-4-carbon', list: () => api.gemini.models(),
+    name: (id) => GEM_WRITE[id] || id.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' ').replace(/\b([a-z])/g, (c) => c.toUpperCase()) },
+  openai: { saveKey: 'openaiModel', known: OPENAI, label: 'GPT', who: 'OpenAI', key: 'openai', now: 'gpt-6.3-astra', list: () => api.openai.models(),
+    name: (id) => OPENAI[id] || id.replace(/^gpt-([\d.]+)-([a-z]+)$/, (m, v, k) => 'GPT-' + v + ' ' + k[0].toUpperCase() + k.slice(1)) },
+  claude: { saveKey: 'claudeModel', known: CLAUDE, label: 'Claude', who: 'Anthropic', key: 'anthropic', now: 'claude-opus-5-5', list: () => api.claude.models(), moves: 'a newer Opus',
+    name: (id) => CLAUDE[id] || id.replace(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/, (m, f, a, b) => 'Claude ' + f[0].toUpperCase() + f.slice(1) + ' ' + a + (b ? '.' + b : '')) },
+};
 function engineReady(kind, id) {
   const e = (kind === 'hear' ? HEAR : WRITE)[id];
   if (!e) return false;
@@ -81,7 +91,9 @@ function engineReady(kind, id) {
 }
 function renderChip() {
   const hear = HEAR[S.hear] ? HEAR[S.hear].name : S.hear;
-  const write = S.write === 'claude' ? CLAUDE[S.claudeModel].split(' (')[0] : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? WRITE[S.write].name.replace(' (your key)', '') : S.write;
+  const nw = NEWEST[S.write];
+  const chosen = nw && S[nw.saveKey];
+  const write = nw ? (chosen === 'newest' || !chosen ? 'Newest ' + nw.label : pretty(nw.name(chosen))) : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? WRITE[S.write].name.replace(' (your key)', '') : S.write;
   const chip = document.getElementById('engineChip');
   chip.innerHTML = '';
   chip.append('Hearing: ', h('b', hear.replace(' (your key)', '')), h('br'), 'Writing: ', h('b', write));
@@ -493,10 +505,9 @@ async function models(arg) {
   page.append(h('div.ok-box', 'Sinhala and Tamil: Gemini (through Cocoon Cloud or your own key) is clearly the best today. Gemini Transcribe 1 is used for English only, because Google’s list of its languages doesn’t include Sinhala or Tamil yet.'));
   page.append(h('h2.section', 'Writing (notes, dictation clean-up, questions)'));
   page.append(choices('write', WRITE, (id) => {
-    if (id === 'claude') return h('div', { style: 'display:grid;gap:6px' }, select(S.claudeModel, CLAUDE, (v) => save({ claudeModel: v })),
-      h('span.hint', 'If Opus or Sonnet declines a request, Anthropic’s server-side fallback answers with its recommended model in the same call. Dictation clean-up uses Haiku 5.5 for speed.'));
-    if (id === 'gemini') return geminiSub();
-    if (id === 'openai') return select(S.openaiModel, OPENAI, (v) => save({ openaiModel: v }));
+    if (id === 'claude') return newestSub('claude', h('span.hint', 'If Claude declines a request, Anthropic’s server-side fallback answers with its recommended model in the same call. Dictation clean-up uses Haiku 5.5 for speed.'));
+    if (id === 'gemini') return newestSub('gemini');
+    if (id === 'openai') return newestSub('openai');
     if (id === 'local') return localWriteSub();
     if (id === 'openrouter') return openrouterSub();
     if (id === 'custom') return customSub('write');
@@ -526,35 +537,40 @@ async function models(arg) {
     const ready = (S.whisperDownloaded || []).includes(S.whisperModel);
     return h('div.hint', ready ? 'Using ' + (m ? m.name : S.whisperModel) + '. ' : 'Download a hearing model first. ', h('a', { href: '#', onclick: toLibrary('hear') }, 'Open the library ↓'));
   }
-  /* Gemini: "Newest" follows Google's releases; the list below it comes from
-     Google itself, so a new Gemini appears here without an app update. */
-  function geminiSub() {
-    const nice = (id) => (GEM_WRITE[id] || id.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' ').replace(/\b([a-z])/g, (c) => c.toUpperCase())).replace(/ \(.*\)$/, '');
-    const opts = { newest: 'Newest Gemini (updates itself)', ...GEM_WRITE };
-    if (S.geminiWrite && !opts[S.geminiWrite]) opts[S.geminiWrite] = nice(S.geminiWrite);
-    const sel = select(S.geminiWrite || 'newest', opts, (v) => { save({ geminiWrite: v }); tell(); });
-    const info = h('span.hint', K.gemini ? 'Asking Google for its newest models…' : 'Add your Gemini key in Settings to see every model Google offers you.');
-    let newest = 'gemini-4-carbon';
+  /* Gemini, GPT and Claude: "Newest" follows each service's releases, and
+     the list below it comes from the service itself, so a new model appears
+     here without an app update. */
+  function newestSub(id, footer) {
+    const c = NEWEST[id];
+    const saved = S[c.saveKey] || 'newest';
+    const opts = { newest: 'Newest ' + c.label + ' (updates itself)', ...c.known };
+    if (!opts[saved]) opts[saved] = c.name(saved);
+    const names = {};
+    const nice = (m) => pretty(names[m] || c.name(m));
+    const sel = select(saved, opts, (v) => { save({ [c.saveKey]: v }); tell(); });
+    const info = h('span.hint', K[c.key] ? 'Asking ' + c.who + ' for its newest models…' : 'Add your ' + c.who + ' key in Settings to see every model ' + c.who + ' offers you.');
+    let newest = c.now;
     const tell = () => {
       info.textContent = sel.value === 'newest'
-        ? 'Uses ' + nice(newest) + ' today, and switches by itself when Google releases a newer Gemini.'
-        : 'Stays on ' + nice(sel.value) + '. Pick “Newest Gemini” to move up automatically.';
+        ? 'Uses ' + nice(newest) + ' today, and switches by itself when ' + c.who + ' releases ' + (c.moves || 'a newer ' + c.label) + '.'
+        : 'Stays on ' + nice(sel.value) + '. Pick “Newest ' + c.label + '” to move up automatically.';
     };
-    api.gemini.models().then((r) => {
+    c.list().then((r) => {
       if (!r) return;
+      for (const m of r.models || []) names[m.id] = m.name;
       newest = r.newest || newest;
-      sel.options[0].textContent = 'Newest Gemini (now ' + nice(newest) + ')';
-      const extra = (r.models || []).filter((m) => !GEM_WRITE[m.id] && ![...sel.options].some((o) => o.value === m.id));
+      sel.options[0].textContent = 'Newest ' + c.label + ' (now ' + nice(newest) + ')';
+      const extra = (r.models || []).filter((m) => !c.known[m.id] && ![...sel.options].some((o) => o.value === m.id));
       if (extra.length) {
-        const g = h('optgroup', { label: 'More from Google' });
+        const g = h('optgroup', { label: 'More from ' + c.who });
         for (const m of extra) g.append(h('option', { value: m.id }, m.name));
         sel.append(g);
-        sel.value = S.geminiWrite || 'newest';
+        sel.value = saved;
       }
       tell();
     });
-    if (!K.gemini) tell();
-    return h('div', { style: 'display:grid;gap:6px' }, sel, info);
+    if (!K[c.key]) tell();
+    return h('div', { style: 'display:grid;gap:6px' }, sel, info, footer || null);
   }
   /* OpenRouter: pick from its live list, with the price and whether it reads pictures. */
   function openrouterSub() {
@@ -564,7 +580,7 @@ async function models(arg) {
     let models = [];
     const describe = () => {
       const m = models.find((x) => x.id === input.value.trim());
-      if (!input.value.trim()) { info.textContent = models.length ? models.length + ' models. Type to search.' : info.textContent; return; }
+      if (!input.value.trim()) { info.textContent = models.length ? models.length + ' models, newest first. Type to search.' : info.textContent; return; }
       if (!m) { info.textContent = models.length ? 'Not in OpenRouter’s list. Check the name.' : ''; return; }
       const price = m.inPrice != null ? '$' + m.inPrice.toFixed(2) + ' in / $' + (m.outPrice || 0).toFixed(2) + ' out per million tokens' : '';
       info.textContent = [m.name, price, m.images === true ? 'reads pictures' : m.images === false ? 'text only: sketches, photos and screenshots are skipped' : ''].filter(Boolean).join(' · ');

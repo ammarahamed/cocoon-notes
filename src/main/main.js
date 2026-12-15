@@ -622,6 +622,8 @@ ipcMain.handle('keys:set', async (_, { name, value }) => {
 });
 ipcMain.handle('keys:test', (_, name) => engines.testKey(name));
 ipcMain.handle('gemini:models', async () => { try { return await engines.geminiModels(); } catch (e) { return { ok: false, message: e.message, models: [] }; } });
+ipcMain.handle('openai:models', async () => { try { return await engines.openaiModels(); } catch (e) { return { ok: false, message: e.message, models: [] }; } });
+ipcMain.handle('claude:models', async () => { try { return await engines.claudeModelList(); } catch (e) { return { ok: false, message: e.message, models: [] }; } });
 ipcMain.handle('openrouter:models', async () => { try { return { ok: true, models: await engines.openrouterModels() }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('cocoon:signup', async (_, { email }) => {
   setSettings({ cocoonEmail: String(email || '').trim() });
