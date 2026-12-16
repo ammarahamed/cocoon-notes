@@ -27,7 +27,7 @@ const HUES = ['#1dda63', '#7c5cff', '#ff8a3d', '#1fa3ff', '#ff4f7b', '#00b8a9', 
 const hueOf = (name) => { let x = 0; for (const c of String(name)) x = (x * 31 + c.codePointAt(0)) >>> 0; return HUES[x % HUES.length]; };
 const initials = (name) => String(name).trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase() || '?';
 function avatar(name, size = 36) {
-  return X.h('div.avatar', { style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px;background:${hueOf(name)}` }, initials(name));
+  return X.h('div.avatar', { style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px;--hue:${hueOf(name)}` }, initials(name).slice(0, size < 40 ? 1 : 2));
 }
 
 /* ── Meetings: the numbers across all of them ── */
@@ -81,72 +81,152 @@ function kindTag(p, mine) {
   return k ? h('span.tag.kind-' + k + (p.kind ? '' : '.auto'), { title: p.kind ? '' : 'From their company. Set it on their page.' }, REL[k]) : null;
 }
 
+/* The date a meeting folder was made, from its name ("2026-12-15 1747 …"). */
+const dateOfId = (id) => (/^\d{4}-\d{2}-\d{2}/.test(id) ? id.slice(0, 10) : '');
+const shortDay = (ymd) => { if (!ymd) return ''; const d = new Date(ymd + 'T12:00:00'); const now = new Date();
+  return isNaN(d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }); };
+const lastMet = (p) => p.meetings.map(dateOfId).filter(Boolean).sort().pop() || '';
+const WAVE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h.5M7 8.5v7M11 5v14M15 8.5v7M19 11v2"/></svg>';
+
 export async function peopleView(arg) {
-  const { h, api, go, content, S, save } = X;
-  const page = h('div.page');
-  const q = h('input.search', { type: 'search', placeholder: 'Search people or companies', value: (arg && arg.q) || '', oninput: () => fill() });
-  page.append(h('div.page-head', h('div.grow', h('h1', 'People'), h('p', 'Everyone from your meetings, with what Cocoon Notes has learnt about them. Kept on this computer.')),
-    q, h('button.btn.primary.sm', { onclick: () => go('person', { add: true }) }, 'Add person')));
+  const { h, api, go, content, save, toast } = X;
+  const page = h('div.page.people-page');
+  const wide = () => window.matchMedia('(min-width: 1080px)').matches;
   let mine = String(S().myCompany || '').trim();
-  let only = '';
-  const chips = h('div.kind-filter');
-  const myCo = h('input', { value: mine, placeholder: 'Your company', 'aria-label': 'Your company', onchange: async () => { mine = myCo.value.trim(); await save({ myCompany: mine }); fill(); } });
-  page.append(h('div.people-bar', chips, h('div.grow'), h('label.my-co', h('span', 'You work at'), myCo)));
-  const list = h('div.people-groups');
-  page.append(list);
+  let tab = (arg && arg.tab) || 'everyone', sort = 'meetings', picked = null;
+  const q = h('input.people-search', { type: 'search', placeholder: 'Search people or companies', value: (arg && arg.q) || '', 'data-k': '', oninput: () => fill() });
+  const myCoBtn = h('button.btn.outline', { onclick: () => askCompany(), title: 'Where you work: people there show as colleagues' }, 'My company');
+  page.append(h('div.page-head', h('h1.grow', { title: 'Everyone from your meetings, with what Cocoon Notes has learnt about them. Kept on this computer.' }, 'People'),
+    h('div.head-acts', myCoBtn, h('button.btn.green', { onclick: () => go('person', { add: true }) }, '+ Add person'))));
+  page.append(h('div.find-wrap', q, h('kbd.k-hint', S().platform === 'darwin' ? '⌘ K' : 'Ctrl K')));
+  const tabs = h('div.ptabs');
+  const body = h('div.pbody');
+  page.append(tabs, body);
   content.append(page);
   let all = await api.people.list();
-  function card(p) {
-    const ai = p.company && p.companyFrom === 'ai';
-    return h('div.person', { onclick: () => go('person', p.id) }, avatar(p.name, 40),
-      h('div.grow',
-        h('div.t', p.name, p.display !== p.name ? h('span.tag', { style: 'margin-left:6px', title: 'Someone else in People has this name too' }, 'same name') : null),
-        h('div.d', [p.role, p.company ? p.company + (ai ? ' (from a meeting)' : '') : ''].filter(Boolean).join(' · ') || (p.persona ? p.persona.split(/(?<=\.)\s/)[0] : 'No details yet')),
-        h('div.m', h('span', plural(p.meetings.length, 'meeting')), kindTag(p, mine), p.tags.slice(0, 3).map((t) => h('span.tag', t)))));
+  let meetingsAll = await api.meetings.list('').catch(() => []);
+
+  function askCompany() {
+    const input = h('input', { value: mine, placeholder: 'Your company', 'aria-label': 'Your company' });
+    const back = h('div.modal-back', { onclick: (e) => { if (e.target === back) back.remove(); } });
+    const done = async () => { mine = input.value.trim(); await save({ myCompany: mine }); back.remove(); toast(mine ? 'People at ' + mine + ' show as colleagues' : 'Company cleared'); fill(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') back.remove(); });
+    back.append(h('div.modal', h('h2', 'My company'), h('p.hint', 'People who work there show as colleagues, and the rest are grouped by their company.'),
+      input, h('div.row', { style: 'justify-content:flex-end;margin-top:6px' }, h('button.btn', { onclick: () => back.remove() }, 'Cancel'), h('button.btn.green', { onclick: done }, 'Save'))));
+    document.body.append(back);
+    input.focus();
   }
+  /* Voices and names that still want a look, from every meeting. */
+  function reviewItems() {
+    const out = [];
+    for (const m of meetingsAll) {
+      if (m.imported && m.imported.status === 'who') out.push({ m, what: 'Say who each voice is to get the notes', act: 'Name voices', go: () => go('import', m.id) });
+      else {
+        if (m.unsure) out.push({ m, what: plural(m.unsure, 'name') + ' that could be more than one person in People', act: 'Choose who', go: () => go('meeting', m.id) });
+        if (m.unnamed) out.push({ m, what: plural(m.unnamed, 'voice') + ' without a name', act: 'Open', go: () => go('meeting', m.id) });
+      }
+    }
+    return out;
+  }
+  function companies(found) {
+    const map = new Map();
+    for (const p of found) {
+      if (!p.company) continue;
+      const k = coKey(p.company);
+      if (!map.has(k)) map.set(k, { name: p.company, people: [], meetings: new Set(), last: '' });
+      const c = map.get(k);
+      c.people.push(p);
+      p.meetings.forEach((x) => c.meetings.add(x));
+      const l = lastMet(p); if (l > c.last) c.last = l;
+    }
+    return [...map.values()].sort((a, b) => b.meetings.size - a.meetings.size || a.name.localeCompare(b.name));
+  }
+  function detail(p) {
+    if (!p) return h('div.pcard.empty', h('p.hint', 'Pick someone to see your notes on them and the meetings you shared.'));
+    const card = h('div.pcard');
+    const sub = [p.role, p.company].filter(Boolean).join(' · ');
+    card.append(h('div.pc-head', avatar(p.name, 52), h('div.grow', h('div.pc-name', p.name), sub ? h('div.pc-sub', sub) : h('div.pc-sub', kindLabel(p) || 'No details yet')),
+      h('button.btn.sm', { onclick: () => go('person', p.id) }, 'Edit')));
+    const notes = (p.notes || '').trim() || (p.persona || '').trim();
+    card.append(h('div.pc-sec', h('b', 'Notes'), h('p', notes ? notes.slice(0, 420) + (notes.length > 420 ? '…' : '') : 'Nothing yet. Add what matters about them with Edit.')));
+    const sec = h('div.pc-sec', h('b', 'Shared meetings · ' + p.meetings.length));
+    const ml = h('div.pc-meets', h('p.hint', 'Loading…'));
+    sec.append(ml);
+    card.append(sec);
+    api.people.get(p.id).then((full) => {
+      ml.innerHTML = '';
+      const list = (full && full.meetingList) || [];
+      if (!list.length) { ml.append(h('p.hint', 'No meetings yet.')); return; }
+      for (const m of list.slice(0, 3)) {
+        ml.append(h('button.pc-meet', { onclick: () => go('meeting', m.id) }, h('span.ic', { html: WAVE }),
+          h('span.pc-mt', h('b', m.title || 'Meeting'), h('span', shortDay(String(m.started || '').slice(0, 10))))));
+      }
+      if (list.length > 3 || p.meetings.length > 3) ml.append(h('button.pc-all', { onclick: () => go('person', p.id) }, 'View all ' + plural(list.length, 'meeting') + ' →'));
+    });
+    return card;
+  }
+  const kindLabel = (p) => { const k = relationOf(p, mine); return k ? REL[k] : ''; };
   function fill() {
     const k = q.value.trim().toLowerCase();
     const found = all.filter((p) => !k || [p.name, p.role, p.company, ...p.tags, ...p.aka, ...p.emails].join(' ').toLowerCase().includes(k));
-    /* The chips: how many of each, and which one is chosen. */
-    const count = (kind) => found.filter((p) => relationOf(p, mine) === kind).length;
-    chips.innerHTML = '';
-    for (const [key, label] of [['', 'Everyone'], ['colleague', 'Colleagues'], ['company', 'Companies'], ['friend', 'Friends'], ['family', 'Family']]) {
-      const n = key ? count(key) : found.length;
-      if (key && !n && only !== key) continue;
-      chips.append(h('button.kind-chip' + (only === key ? '.on' : ''), { onclick: () => { only = only === key ? '' : key; fill(); } }, label, h('span', String(n))));
-    }
-    const items = found.filter((p) => !only || relationOf(p, mine) === only);
-    list.innerHTML = '';
-    if (!items.length) {
-      list.append(h('div.empty-list', k || only ? 'Nobody matches.'
-        : h('div', h('b', 'No one here yet.'), h('p', 'After your next meeting, the people in it appear here, with what they talked about and how they like to work. You can add someone yourself too.'))));
+    const cos = companies(found);
+    const review = reviewItems().filter((r) => !k || (r.m.title || '').toLowerCase().includes(k));
+    tabs.innerHTML = '';
+    const t = (key, label, n) => h('button' + (tab === key ? '.on' : ''), { onclick: () => { tab = key; fill(); } }, label, h('span.n', String(n)));
+    const sortSel = h('select.psort', { 'aria-label': 'Order', onchange: (e) => { sort = e.target.value; fill(); } },
+      h('option', { value: 'meetings' }, 'Most meetings'), h('option', { value: 'recent' }, 'Last met'), h('option', { value: 'name' }, 'Name'));
+    sortSel.value = sort;
+    tabs.append(t('everyone', 'Everyone', found.length), t('companies', 'Companies', cos.length), t('review', 'Review speakers', review.length), h('div.grow'), ...(tab === 'review' ? [] : [sortSel]));
+    body.innerHTML = '';
+    if (tab === 'companies') return fillCompanies(cos, k);
+    if (tab === 'review') return fillReview(review);
+    if (!found.length) {
+      body.append(h('div.empty-list', k ? 'Nobody matches.' : h('div', h('b', 'No one here yet.'), h('p', 'After your next meeting, the people in it appear here, with what they talked about and how they like to work. You can add someone yourself too.'))));
       return;
     }
-    /* Your company first, then each other company, then friends, family and the rest. */
-    const groups = new Map();
-    const put = (key, title, sub, p) => { if (!groups.has(key)) groups.set(key, { title, sub, people: [] }); groups.get(key).people.push(p); };
-    const companies = new Map();   // one spelling per company, the most used
+    const by = { meetings: (a, b) => b.meetings.length - a.meetings.length || lastMet(b).localeCompare(lastMet(a)) || a.name.localeCompare(b.name),
+      recent: (a, b) => lastMet(b).localeCompare(lastMet(a)) || a.name.localeCompare(b.name), name: (a, b) => a.name.localeCompare(b.name) };
+    const items = found.slice().sort(by[sort]);
+    if (!picked || !items.some((p) => p.id === picked)) picked = items[0].id;
+    const table = h('div.ptable', h('div.pt-head', h('span', 'Name'), h('span', 'Meetings'), h('span', 'Last met')));
+    const side = h('div.pside');
     for (const p of items) {
-      const r = relationOf(p, mine);
-      if (r === 'colleague') put('0', mine ? 'Your company · ' + mine : 'Colleagues', '', p);
-      else if (r === 'company' && p.company) {
-        const key = coKey(p.company);
-        if (!companies.has(key)) companies.set(key, p.company);
-        put('1' + key, companies.get(key), '', p);
-      } else if (r === 'company') put('2', 'Companies', 'Company not known yet', p);
-      else if (r === 'friend') put('3', 'Friends', '', p);
-      else if (r === 'family') put('4', 'Family', '', p);
-      else put('5', 'Not tagged yet', 'Open someone to say who they are to you', p);
+      const row = h('div.pt-row' + (p.id === picked && wide() ? '.on' : ''), { tabindex: 0,
+        onclick: () => { if (!wide()) { go('person', p.id); return; } picked = p.id; table.querySelectorAll('.pt-row.on').forEach((x) => x.classList.remove('on')); row.classList.add('on'); side.innerHTML = ''; side.append(detail(p)); },
+        ondblclick: () => go('person', p.id),
+        onkeydown: (e) => { if (e.key === 'Enter') row.click(); } },
+        h('span.pt-name', avatar(p.name, 34), h('b', p.name), p.display !== p.name ? h('span.tag', { title: 'Someone else in People has this name too' }, 'same name') : null),
+        h('span.pt-n', String(p.meetings.length)), h('span.pt-d', shortDay(lastMet(p)) || '—'));
+      table.append(row);
     }
-    const keys = [...groups.keys()].sort((a, b) => a[0] !== b[0] ? a.localeCompare(b) : groups.get(a).title.localeCompare(groups.get(b).title));
-    for (const key of keys) {
-      const g = groups.get(key);
-      g.people.sort((a, b) => b.meetings.length - a.meetings.length || a.name.localeCompare(b.name));
-      list.append(h('section.people-group', h('div.pg-head', h('h2', g.title), h('span.hint', plural(g.people.length, 'person', 'people') + (g.sub ? ' · ' + g.sub : ''))),
-        h('div.people-grid', g.people.map(card))));
+    side.append(detail(items.find((p) => p.id === picked)));
+    body.append(h('div.pgrid', table, side));
+  }
+  function fillCompanies(cos, k) {
+    if (!cos.length) { body.append(h('div.empty-list', k ? 'No company matches.' : h('div', h('b', 'No companies yet.'), h('p', 'Add someone’s company on their page, or it is picked up from your meetings.')))); return; }
+    const sorted = cos.slice().sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'recent' ? (a, b) => b.last.localeCompare(a.last) : () => 0);
+    const table = h('div.ptable.full', h('div.pt-head.co', h('span', 'Company'), h('span', 'People'), h('span', 'Meetings'), h('span', 'Last met')));
+    for (const c of sorted) {
+      table.append(h('div.pt-row.co', { tabindex: 0, title: 'Show the people at ' + c.name, onclick: () => { q.value = c.name; tab = 'everyone'; fill(); } },
+        h('span.pt-name', avatar(c.name, 34), h('b', c.name), mine && sameCo(c.name, mine) ? h('span.tag.kind-colleague', 'Your company') : null),
+        h('span.pt-n', String(c.people.length)), h('span.pt-n', String(c.meetings.size)), h('span.pt-d', shortDay(c.last) || '—')));
     }
+    body.append(table);
+  }
+  function fillReview(items) {
+    if (!items.length) { body.append(h('div.empty-list', h('div', h('b', 'Nothing to review.'), h('p', 'Voices without a name, and names that could be more than one person, show up here.')))); return; }
+    const list = h('div.ptable.full');
+    for (const r of items) {
+      list.append(h('div.pt-row.rv', { tabindex: 0, onclick: r.go, onkeydown: (e) => { if (e.key === 'Enter') r.go(); } },
+        h('span.pt-name', h('span.rv-ic', { html: WAVE }), h('span.rv-t', h('b', r.m.title || 'Meeting'), h('span', r.what))),
+        h('span.pt-d', shortDay(String(r.m.started || '').slice(0, 10))), h('span.rv-act', r.act + ' →')));
+    }
+    body.append(list);
   }
   fill();
+  let resizeT = null;
+  const onResize = () => { if (!page.isConnected) { window.removeEventListener('resize', onResize); return; } clearTimeout(resizeT); resizeT = setTimeout(fill, 150); };
+  window.addEventListener('resize', onResize);
   const off = api.people.onChange(async () => { if (!page.isConnected) { off(); return; } all = await api.people.list(); fill(); });
 }
 
@@ -413,7 +493,7 @@ export async function mapView(arg) {
   function liveTerm(text) {
     const t = String(text || '').trim().toLowerCase();
     termLive = !t || Find.isQuestion(t) || t.split(/\s+/).length > 3 ? '' : t;
-    if (ready && termLive && !N.some((n) => n.label.toLowerCase().includes(termLive))) termLive = '';
+    if (ready && termLive && !N.some((n) => String(n.label || '').toLowerCase().includes(termLive))) termLive = '';
   }
   const idsToNodes = (ids) => (ready ? [...new Set(ids || [])].map((id) => byId.get(id)).filter((n) => n && visible(n)) : []);
   /* A result's own place: the person, the meeting, or the line's path. */
@@ -598,7 +678,7 @@ export async function mapView(arg) {
       if (!visible(n)) continue;
       const [x, y] = toScreen(n), r = rad(n) * Math.max(0.7, Math.min(1.6, view.k));
       if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
-      const match = term && n.label.toLowerCase().includes(term);
+      const match = term && String(n.label || '').toLowerCase().includes(term);
       const inTrace = trace && trace.has(n);
       const dim = near ? n !== near && !lit.has(n) && !inTrace : trace ? !inTrace : term && !match;
       if (inTrace) { ctx.globalAlpha = 0.2; ctx.fillStyle = col(n.kind); ctx.beginPath(); ctx.arc(x, y, r + 8, 0, Math.PI * 2); ctx.fill(); }
@@ -614,11 +694,13 @@ export async function mapView(arg) {
     ctx.globalAlpha = 1;
     /* Labels: the one you're on first, then the best-connected; one that
        would sit on top of another is left out until you zoom in. */
-    const rank = (n) => (n === near ? 1e6 : 0) + (lit && lit.has(n) ? 1e5 : 0) + (trace && trace.has(n) ? 5e4 : 0) + (term && n.label.toLowerCase().includes(term) ? 1e4 : 0) + ({ person: 300, topic: 200, meeting: 100, decision: 100 }[n.kind] || 0) + n.deg;
+    const rank = (n) => (n === near ? 1e6 : 0) + (lit && lit.has(n) ? 1e5 : 0) + (trace && trace.has(n) ? 5e4 : 0) + (term && String(n.label || '').toLowerCase().includes(term) ? 1e4 : 0) + ({ person: 300, topic: 200, meeting: 100, decision: 100 }[n.kind] || 0) + n.deg;
     labels.sort((a, b) => rank(b[0]) - rank(a[0]));
     const boxes = [];
     for (const [n, x, y, r] of labels) {
-      const t = n.label.length > 42 ? n.label.slice(0, 40) + '…' : n.label;
+      const lb = String(n.label || '');
+      if (!lb) continue;
+      const t = lb.length > 42 ? lb.slice(0, 40) + '…' : lb;
       const w = ctx.measureText(t).width;
       const bx = { x: x + r + 3, y: y - 8, w: w + 6, h: 16 };
       if (boxes.some((o) => bx.x < o.x + o.w && o.x < bx.x + bx.w && bx.y < o.y + o.h && o.y < bx.y + bx.h)) continue;

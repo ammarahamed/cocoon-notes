@@ -107,6 +107,23 @@ export function get(id) {
   };
 }
 
+/* Who was in a meeting, for the list: the named voices (most talk first),
+   then the people listed for it; whether you spoke; and how many voices or
+   names still want a look (unnamed voices that said a few things, and names
+   that could be more than one person in People). */
+const PLAIN = /^(me|them|room|you)$/i;
+function whoWasThere(meta) {
+  const sp = Array.isArray(meta.speakers) ? meta.speakers : [];
+  const seen = new Set(), people = [];
+  const add = (n) => { n = String(n || '').trim(); const k = n.toLowerCase(); if (n && !PLAIN.test(n) && !/^speaker \d+$/i.test(n) && !seen.has(k)) { seen.add(k); people.push(n.slice(0, 60)); } };
+  for (const v of sp.filter((x) => x && x.name).sort((a, b) => (b.seconds || 0) - (a.seconds || 0))) add(v.name);
+  for (const p of Array.isArray(meta.people) ? meta.people : []) add(p && p.name);
+  const you = sp.some((v) => v && /^me$/i.test(v.name || '')) || (meta.mode === 'call' && sp.some((v) => v && v.track === 'me' && v.lines > 0));
+  const unnamed = sp.filter((v) => v && !v.name && (v.lines || 0) >= 2).length;
+  const unsure = Object.keys(meta.unsure || {}).filter((l) => !(meta.links || {})[l]).length;
+  return { people: people.slice(0, 8), peopleCount: people.length, you, unnamed, unsure };
+}
+
 export function list(query) {
   const q = String(query || '').trim().toLowerCase();
   const out = [];
@@ -121,7 +138,8 @@ export function list(query) {
     }
     const firstLine = notes.split('\n').find((l) => l.trim() && !/^#/.test(l)) || '';
     out.push({ id: name, title: meta.title || name.slice(16) || 'Meeting', started: meta.started, duration: meta.duration, hasNotes: !!notes.trim(), preview: firstLine.replace(/[*_#>`-]/g, '').trim().slice(0, 140), shots: (meta.shots || []).length,
-      imported: meta.source && meta.source.kind === 'file' ? { name: meta.source.name, status: meta.source.status } : null });
+      imported: meta.source && meta.source.kind === 'file' ? { name: meta.source.name, status: meta.source.status } : null,
+      pinned: !!meta.pinned, ...whoWasThere(meta) });
   }
   return out.sort((a, b) => String(b.started).localeCompare(String(a.started)));
 }

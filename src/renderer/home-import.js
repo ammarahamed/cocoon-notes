@@ -19,7 +19,7 @@ const talk = (s) => s < 60 ? Math.max(1, Math.round(s)) + ' s' : Math.round(s / 
 export function meetingsBar(page) {
   const { h } = X;
   const input = h('input', { type: 'file', accept: Imp.ACCEPT + ',audio/*,video/*', style: 'display:none', onchange: (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) setup(f); } });
-  const btn = h('button.btn.sm', { title: 'A recording of a call, a voice memo or a video: ' + KINDS, onclick: () => input.click() }, '⤓ Import a recording');
+  const btn = h('button.btn.outline', { title: 'A recording of a call, a voice memo or a video: ' + KINDS, onclick: () => input.click() }, h('span.ic', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v5h14v-5"/></svg>' }), 'Import recording');
   const cards = h('div.imp-cards');
   const draw = () => {
     if (!cards.isConnected && page.isConnected) return;

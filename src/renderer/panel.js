@@ -49,6 +49,7 @@ let liveOn = false;             // words as people speak (live.js); clips otherw
 let liveBusy = 0;               // live lines still waiting to know who said them
 let refineQ = [], refining = 0, refineOff = false;   // second hearing of live lines
 let view = 'transcript';         // 'quiet': Just record, nothing to read until the meeting ends
+let audioIsOff = false;          // the computer's sound could not be captured
 
 /* tiny element helper: h('button.btn.sm', { onclick }, 'Text', child) */
 function h(sel, attrs, ...kids) {
@@ -111,9 +112,7 @@ async function startMic() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     tracks.me = makeTrack('me', stream);
     await tracks.me.track.start();
-    $('meMeter').parentElement.parentElement.classList.remove('off');
   } catch (e) {
-    $('meMeter').parentElement.parentElement.classList.add('off');
     alertBox('Cocoon Notes can’t use your microphone, so your own voice won’t be in the notes.', settings.platform === 'darwin'
       ? { label: 'Open microphone settings', go: () => api.link.open('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone') } : null);
   }
@@ -132,22 +131,51 @@ async function startSystem() {
     const audioOnly = new MediaStream(stream.getAudioTracks());
     tracks.them = makeTrack('them', audioOnly);
     await tracks.them.track.start();
-    $('themMeter').parentElement.parentElement.classList.remove('off');
+    audioOff(false);
   } catch (e) {
-    $('themMeter').parentElement.parentElement.classList.add('off');
-    const mac = settings.platform === 'darwin';
-    /* Until the Mac app has a lasting signature, macOS ties this permission
-       to the exact build: after an update the switch still looks on but
-       belongs to the old version, so say how to renew it. */
-    alertBox(mac
-      ? (room.mode === 'room' ? 'To also hear sound played on this computer (a video, someone on a call), ' : 'To hear the other side of the call, ') +
-        'allow Cocoon Notes in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen the panel. ' +
-        'Already on? After an update macOS keeps the switch for the old version: select Cocoon Notes there, remove it with −, add it again with +, and reopen. ' +
-        'Until then only your microphone is used.'
-      : 'Cocoon Notes couldn’t capture the computer’s sound, so only your microphone is used.', mac
-      ? { label: 'Open the setting', go: () => api.perms.ask('screen') } : { label: 'Try again', go: () => startSystem() });
+    audioOff(true);
   }
 }
+
+/* The computer's sound could not be captured: a small note under the title,
+   and the steps behind "How to enable". Until the Mac app has a lasting
+   signature, macOS ties this permission to the exact build: after an update
+   the switch still looks on but belongs to the old version, so the steps
+   say how to renew it. */
+function audioOff(off) {
+  audioIsOff = off;
+  $('audioPill').classList.toggle('hidden', !off);
+  if (!off) { $('audioHow').classList.add('hidden'); $('audioHowBtn').setAttribute('aria-expanded', 'false'); return; }
+  $('audioPillText').textContent = room.mode === 'room' ? 'Mic only · Computer sound off' : 'Mic only · Call audio off';
+  const mac = settings && settings.platform === 'darwin';
+  const box = $('audioHow');
+  box.innerHTML = '';
+  box.append(h('button.x', { type: 'button', title: 'Close', 'aria-label': 'Close', onclick: () => { box.classList.add('hidden'); $('audioHowBtn').setAttribute('aria-expanded', 'false'); } }, '×'));
+  if (mac) {
+    box.append(
+      h('p', {}, room.mode === 'room' ? 'Only your microphone is used. To also hear sound played on this computer (a video, someone on a call):' : 'Only your microphone is used, so the other side of the call is missing. To hear it:'),
+      h('ol', {},
+        h('li', {}, 'Open System Settings › Privacy & Security › Screen & System Audio Recording.'),
+        h('li', {}, 'Turn on Cocoon Notes.'),
+        h('li', {}, 'Already on? After an update macOS keeps the switch for the old version: select Cocoon Notes, remove it with −, add it again with +.'),
+        h('li', {}, 'Close this panel and open it again.')),
+      h('div.row', {}, h('button.btn.sm', { onclick: () => api.perms.ask('screen') }, 'Open the setting'), h('button.btn.ghost.sm', { onclick: () => startSystem() }, 'Try again')));
+  } else {
+    box.append(h('p', {}, 'Cocoon Notes couldn’t capture the computer’s sound, so only your microphone is used. Check that the call plays through this computer’s speakers or headphones, then try again.'),
+      h('div.row', {}, h('button.btn.sm', { onclick: () => startSystem() }, 'Try again')));
+  }
+}
+$('audioHowBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = $('audioHow').classList.toggle('hidden') === false;
+  $('audioHowBtn').setAttribute('aria-expanded', String(open));
+});
+/* The floating card closes on a click elsewhere or Escape. */
+document.addEventListener('click', (e) => {
+  const box = $('audioHow');
+  if (!box.classList.contains('hidden') && !box.contains(e.target)) { box.classList.add('hidden'); $('audioHowBtn').setAttribute('aria-expanded', 'false'); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('audioHow').classList.contains('hidden')) { $('audioHow').classList.add('hidden'); $('audioHowBtn').setAttribute('aria-expanded', 'false'); } });
 
 function makeTrack(who, stream) {
   const t = { who, prev: '', lastSpeech: Date.now(), level: 0 };
@@ -168,7 +196,6 @@ function makeTrack(who, stream) {
     else speaking = t.chunker.push(pcm, rms);
     if (speaking) t.lastSpeech = Date.now();
     t.level = Math.min(1, rms * 12);
-    $(who + 'Meter').style.width = Math.round(t.level * 100) + '%';
   });
   /* Clip times count from the start of the meeting, not of the track. */
   t.chunker.t = t.from = t.clock = elapsed();
@@ -189,6 +216,8 @@ function livePartial(who, text, at) {
   if (!t.liveLine || t.liveLine.gone) {
     t.liveLine = addLine({ who, t: at, text, pending: true });
     t.liveLine.el.classList.add('live');
+    t.liveLine.liveTag.textContent = liveWhere(who);
+    t.liveLine.el.querySelector('.ident span').textContent = useVoice(who) ? 'Identifying speakers…' : 'Still speaking…';
   } else t.liveLine.el.querySelector('.txt').textContent = text;
   t.liveLine.text = text;
   scroll();
@@ -327,7 +356,7 @@ function offerSwitch(line, pcm, until) {
   line.el.classList.add('can-switch');
   line.chip = h('button.lang', { type: 'button', title: 'Heard as ' + langLabel(line.lang) + '. Click to hear this line in another language (for 20 seconds).',
     onclick: (e) => { e.stopPropagation(); langPop(line, line.chip); } }, shortName(line.lang));
-  line.el.querySelector('.txt').after(line.chip);
+  line.el.querySelector('.lh').append(line.chip);
   line.switchTimer = setTimeout(() => endSwitch(line), line.switchUntil - Date.now());
 }
 function endSwitch(line) {
@@ -519,20 +548,21 @@ function dedupe(line) {
 
 function addLine({ who, t, text, pending: p }) {
   $('empty') && $('empty').remove();
-  const el = document.createElement('div');
-  el.className = 'line ' + who + (p ? ' pending' : '');
-  const ts = document.createElement('span'); ts.className = 't'; ts.textContent = mmss(t);
-  const body = document.createElement('div');
-  const w = document.createElement('button'); w.className = 'who'; w.type = 'button'; w.textContent = who === 'me' ? (room.mode === 'room' ? 'Room' : 'Me') : 'Them';
-  const tx = document.createElement('span'); tx.className = 'txt'; tx.textContent = text;
-  body.append(w, tx); el.append(ts, body);
+  const el = h('div.line.' + who + (p ? '.pending' : ''));
+  const av = h('span.av', { 'aria-hidden': 'true' });
+  const w = h('button.who', { type: 'button' }, who === 'me' ? (room.mode === 'room' ? 'Room' : 'You') : 'Them');
+  const liveTag = h('span.live-tag');
+  const head = h('div.lh', {}, w, liveTag, h('span.t', {}, mmss(t)));
+  const tx = h('div.txt', {}, text);
+  el.append(av, h('div.lb', {}, head, tx, h('div.ident', {}, h('i'), h('span'))));
+  plainAvatar(av, who);
   /* keep the list in time order */
   const after = [...lines].reverse().find((l) => l.t <= t && l.el.isConnected);
   const box = $('transcript');
   if (after && after.el.nextSibling) box.insertBefore(el, after.el.nextSibling);
   else if (!after && lines.length && lines[0].el.isConnected) box.insertBefore(el, box.firstChild);
   else box.appendChild(el);
-  const line = { id: ++seq, who, t, text, pending: !!p, el, committed: false, voice: null };
+  const line = { id: ++seq, who, t, text, pending: !!p, el, committed: false, voice: null, liveTag };
   w.addEventListener('click', (e) => { e.stopPropagation(); namePop(line, w); });
   tx.addEventListener('click', (e) => {
     if (!line.switchable || String(window.getSelection() || '').trim()) return;
@@ -625,6 +655,8 @@ function alertBox(msg, action) {
 function setStatus() {
   const s = $('status');
   s.className = 'status' + (state === 'paused' ? ' paused' : state === 'done' || state === 'ending' ? ' done' : '');
+  $('statusWord').textContent = state === 'paused' ? 'Paused' : state === 'ending' ? 'Finishing' : state === 'done' ? 'Done' : 'Recording';
+  $('eq').classList.toggle('hidden', state === 'done' || state === 'ending');
   $('pauseBtn').textContent = state === 'paused' ? 'Resume' : 'Pause';
   $('pauseBtn').disabled = state === 'done' || state === 'ending';
   $('stopBtn').classList.toggle('hidden', state === 'done');
@@ -712,7 +744,7 @@ async function stop() {
   if (state === 'done' || state === 'ending') return;
   state = 'ending'; setStatus();
   for (const t of Object.values(tracks)) { t.chunker.flush(); t.track.stop(); }
-  $('meMeter').style.width = '0'; $('themMeter').style.width = '0';
+  for (const t of Object.values(tracks)) t.level = 0;
   /* the last live words, then the last clips */
   await Promise.all(Object.values(tracks).map((t) => (t.live && !t.live.failed ? t.live.finish() : null)));
   for (const t of Object.values(tracks)) {
@@ -744,6 +776,23 @@ async function stop() {
 }
 
 /* ── my notes ── */
+/* My notes folds away to give the transcript more room; the panel remembers. */
+function foldPad(folded) {
+  $('pad').classList.toggle('folded', folded);
+  $('padToggle').setAttribute('aria-expanded', String(!folded));
+  try { localStorage.setItem('padFolded', folded ? '1' : ''); } catch { /* fine */ }
+}
+$('padToggle').addEventListener('click', () => foldPad(!$('pad').classList.contains('folded')));
+try { if (localStorage.getItem('padFolded')) foldPad(true); } catch { /* fine */ }
+
+/* The little level bars beside the clock: the louder of the two inputs. */
+const eqBars = [...$('eq').children], eqShape = [0.55, 1, 0.75, 0.9];
+setInterval(() => {
+  if (document.hidden) return;
+  const lv = state === 'live' ? Math.max(tracks.me ? tracks.me.level : 0, tracks.them ? tracks.them.level : 0) : 0;
+  eqBars.forEach((b, i) => { b.style.transform = 'scaleY(' + Math.max(0.2, Math.min(1, lv * eqShape[i] * (0.8 + Math.random() * 0.4))).toFixed(2) + ')'; });
+}, 120);
+
 let padTimer = null;
 $('myNotes').addEventListener('input', () => {
   clearTimeout(padTimer);
@@ -795,10 +844,17 @@ $('shotBtn').addEventListener('click', async () => {
   if (!r.ok) alertBox(r.message, settings.platform === 'darwin' && /permission/i.test(r.message) ? { label: 'Open the setting', go: () => api.perms.ask('screen') } : null);
 });
 api.meeting.onShot((s) => {
-  const d = document.createElement('div');
-  d.className = 'shot'; d.title = 'At ' + mmss(s.t) + (s.reason === 'auto' ? ' (auto)' : '') + '. Click to leave it out of the notes.';
-  const img = document.createElement('img'); img.src = s.url; d.appendChild(img);
-  d.onclick = () => { const off = !d.classList.toggle('off'); api.meeting.shotUse({ id: M.id, index: s.index, use: off }); };
+  const img = h('img', { src: s.url, alt: '' });
+  const x = h('button.x', { type: 'button', title: 'Leave it out of the notes' }, '×');
+  const d = h('div.shot', { title: 'Taken at ' + mmss(s.t) + (s.reason === 'auto' ? ' (auto)' : '') + '. × leaves it out of the notes.' },
+    img, h('span', {}, 'Screenshot · ' + mmss(s.t)), x);
+  x.onclick = (e) => {
+    e.stopPropagation();
+    const use = d.classList.toggle('off') === false;
+    x.title = use ? 'Leave it out of the notes' : 'Put it back in the notes';
+    x.textContent = use ? '×' : '↺';
+    api.meeting.shotUse({ id: M.id, index: s.index, use });
+  };
   $('strip').appendChild(d);
   $('strip').scrollLeft = $('strip').scrollWidth;
   if (s.reason !== 'auto') toast('Screenshot saved');
@@ -1100,8 +1156,8 @@ function standIn(who) {
   return standIns[who];
 }
 function applyMode() {
-  $('meLabel').textContent = room.mode === 'room' ? 'Room' : 'Me';
-  $('meLabel').parentElement.title = room.mode === 'room' ? 'Your microphone: everyone in the room' : 'Your microphone';
+  if (audioIsOff) audioOff(true);
+  for (const l of lines) if (l.liveTag) l.liveTag.textContent = liveWhere(l.who);
   relabel();
 }
 $('mode').addEventListener('change', () => {
@@ -1112,15 +1168,37 @@ $('mode').addEventListener('change', () => {
 });
 
 const colour = (id) => 'c' + ((parseInt(String(room.resolve(id)).slice(1), 10) - 1) % 8 + 1);
+/* What a voice is called on screen: your own voice reads "You". */
+const shown = (label) => (label === 'Me' ? 'You' : label);
+/* The round picture beside a line: an initial, or the speaker's number. */
+function initial(label) {
+  const n = /^speaker (\d+)$/i.exec(label);
+  if (n) return n[1];
+  const ch = [...String(label).trim()][0] || '?';
+  return ch.toUpperCase();
+}
+function plainAvatar(av, who) {
+  const label = who === 'me' ? (room.mode === 'room' ? 'Room' : 'You') : 'Them';
+  av.textContent = initial(label);
+  av.className = 'av ' + (who === 'me' && room.mode !== 'room' ? 'me' : who === 'me' ? 'room' : 'them');
+}
+function avatarFor(av, id) {
+  const label = room.label(id);
+  av.textContent = initial(shown(label));
+  av.className = 'av ' + (label === 'Me' ? 'me' : label === 'Them' ? 'them' : label === 'Room' ? 'room' : colour(id));
+}
+/* Where live words come from, while nobody knows who said them yet. */
+const liveWhere = (who) => (room.mode === 'room' ? 'In the room' : who === 'me' ? 'You' : 'On the call');
 function paint(line) {
   const b = line.el.querySelector('.who');
   if (!b || !line.voice) return;
   const v = room.get(line.voice);
   const label = room.label(line.voice);
-  b.textContent = label;
+  b.textContent = shown(label);
   const plain = label === 'Me' || label === 'Them' || label === 'Room';
   b.className = 'who' + (plain ? '' : ' ' + colour(line.voice)) + (v && !v.name && !plain ? ' unnamed' : '') + (v && v.name && v.source !== 'user' ? ' ai' : '');
   b.title = v && v.name && v.source !== 'user' ? 'Named automatically: ' + v.why + '. Click to change.' : 'Who is this? Click to name this voice.';
+  avatarFor(line.el.querySelector('.av'), line.voice);
 }
 let voicesTimer = null;
 function relabel() {
@@ -1177,7 +1255,7 @@ function nextBar() {
     barNow = b; break;
   }
   el.innerHTML = '';
-  el.className = 'whobar' + (barNow ? (barNow.kind === 'done' ? ' done' : '') : ' hidden');
+  el.className = 'whobar' + (barNow ? (barNow.kind === 'done' ? ' done' : barNow.kind === 'who' ? ' newvoice' : '') : ' hidden');
   dockPush();
   if (!barNow) return;
   const b = barNow, label = room.label(b.voice);
@@ -1193,10 +1271,17 @@ function nextBar() {
   } else {
     const v = room.get(b.voice);
     const like = soundsLike(b.voice);
-    el.append(h('span.q', {}, 'New voice, ', h('b', {}, label), v && v.last ? h('i', {}, ' “' + v.last.slice(0, 70) + (v.last.length > 70 ? '…' : '') + '”') : '', like ? h('i', {}, ' · sounds like ' + like) : '', ' Who is it?'));
-    for (const name of nameChoices(b.voice).slice(0, 6)) el.append(h('button', { onclick: () => { setName(b.voice, name, 'user'); nextBar(); } }, name));
-    const input = h('input', { type: 'text', placeholder: el.querySelectorAll('button').length ? 'Someone else' : 'Their name', onkeydown: (e) => { if (e.key === 'Enter' && input.value.trim()) { setName(b.voice, input.value.trim(), 'user'); nextBar(); } } });
-    el.append(input, close);
+    const av = h('span.av');
+    avatarFor(av, b.voice);
+    const choices = nameChoices(b.voice).slice(0, 4);
+    const input = h('input.hidden', { type: 'text', placeholder: 'Their name', onkeydown: (e) => {
+      if (e.key === 'Enter' && input.value.trim()) { setName(b.voice, input.value.trim(), 'user'); nextBar(); }
+      if (e.key === 'Escape') { input.classList.add('hidden'); nameBtn.classList.remove('hidden'); }
+    } });
+    const nameBtn = h('button.ghosty', { onclick: () => { nameBtn.classList.add('hidden'); input.classList.remove('hidden'); input.focus(); } }, choices.length ? 'Someone else' : 'Name');
+    el.append(h('div.nv-head', {}, av, h('div.nv-t', {}, h('b', {}, 'New voice'), h('span', {}, ' · ' + label)), close),
+      v && v.last || like ? h('div.nv-say', {}, v && v.last ? '“' + v.last.slice(0, 80) + (v.last.length > 80 ? '…' : '') + '”' : '', like ? h('i', {}, (v && v.last ? ' · ' : '') + 'sounds like ' + like) : '') : null,
+      h('div.nv-acts', {}, choices.map((name) => h('button', { onclick: () => { setName(b.voice, name, 'user'); nextBar(); } }, name)), nameBtn, input));
   }
 }
 /* Names a voice could be. A short bit of speech is most likely someone
@@ -1401,6 +1486,7 @@ function showVoices() {
   const box = $('voiceList');
   const vs = room.list().filter((v) => v.lines > 0).sort((a, b) => (a.num || 0) - (b.num || 0) || a.id.localeCompare(b.id));
   box.innerHTML = '';
+  $('peopleCount').textContent = vs.length ? ' · ' + vs.length : '';
   if (!vs.length) { box.append(h('p.hint', {}, 'Voices appear here as people speak.')); return; }
   for (const v of vs) {
     const label = room.label(v.id);
@@ -1416,7 +1502,7 @@ function showVoices() {
       if (line) namePop(line, nameBtn);
     });
     box.append(h('div.v', {},
-      h('div.vtop', {}, h('b', { class: label === 'Me' || label === 'Them' || label === 'Room' ? '' : 'who ' + colour(v.id) }, label), h('div.grow'), nameBtn, vs.length > 1 ? join : null),
+      h('div.vtop', {}, (() => { const av = h('span.av'); avatarFor(av, v.id); return av; })(), h('b', { class: label === 'Me' || label === 'Them' || label === 'Room' ? '' : 'who ' + colour(v.id) }, label), h('div.grow'), nameBtn, vs.length > 1 ? join : null),
       h('div.vmeta', {}, where + ' · ' + v.lines + (v.lines === 1 ? ' line' : ' lines') + (v.name && v.source !== 'user' && v.why ? ' · named automatically: ' + v.why : '')),
       v.last ? h('div.say', {}, '“' + v.last.slice(0, 90) + (v.last.length > 90 ? '…' : '') + '”') : null));
   }
@@ -1517,6 +1603,8 @@ window.__notes = {
   speakers: () => ({ mode: room.mode, voiceOn, voiceReady, voiceBroken, people: room.people, voices: room.summary(), bar: barNow && { kind: barNow.kind, text: $('whoBar').textContent } }),
   nameLine: (i, name) => { const l = lines.filter(said)[i]; if (l) setName(l.voice, name, 'user'); return l && whoOf(l); },
   ai: () => aiPass(true),
+  audioOff: (on) => audioOff(on !== false),
+  askVoice: (i) => { const l = lines.filter(said)[i]; if (l && l.voice) bar({ kind: 'who', voice: l.voice }); return !!l; },
   dock: () => dockState(),
   insights: () => ({ busy: ins.busy, n: ins.n, topics: ins.topics, unseen: ins.unseen, state: $('insState').textContent,
     cards: [...$('feed').querySelectorAll('.card-i')].map((c) => ({ kind: [...c.classList].filter((k) => !['card-i', 'fresh'].includes(k)).join(' '), text: c.innerText.slice(0, 600) })) }),

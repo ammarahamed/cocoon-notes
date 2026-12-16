@@ -36,7 +36,7 @@ function toast(msg, err) {
 }
 async function save(patch) { S = await api.settings.set(patch); renderChip(); return S; }
 const fmtDate = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
-const fmtDur = (s) => !s ? '' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min';
+const fmtDur = (s) => { if (!s) return ''; if (s < 3600) return Math.max(1, Math.round(s / 60)) + ' min'; const m = Math.round((s % 3600) / 60); return Math.floor(s / 3600) + ' h' + (m ? ' ' + m + ' min' : ''); };
 const LANGS = LANG_NAMES;
 const langSelect = (value, onchange, o = {}) => { const s = fillLangSelect(h('select'), { value, ...o }); s.addEventListener('change', () => onchange(s.value)); return s; };
 const select = (value, options, onchange, attrs = {}) => {
@@ -89,16 +89,26 @@ function engineReady(kind, id) {
   if (id === 'openrouter') return !!(K.openrouter && S.openrouterModel);
   return !!K[e.key];
 }
+const CHIP_ICON = {
+  cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.3 9.6 4.3 4.3 0 0 0 7 18z"/></svg>',
+  local: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>',
+  key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="14" r="4"/><path d="M11 11l8-8M16 6l2 2M14 8l2 2"/></svg>',
+};
 function renderChip() {
-  const hear = HEAR[S.hear] ? HEAR[S.hear].name : S.hear;
+  const short = (n) => String(n).replace(' (your key)', '').replace(/^Any OpenAI-compatible service$/, 'Your own service');
+  const hear = short(HEAR[S.hear] ? HEAR[S.hear].name : S.hear);
   const nw = NEWEST[S.write];
   const chosen = nw && S[nw.saveKey];
-  const write = nw ? (chosen === 'newest' || !chosen ? 'Newest ' + nw.label : pretty(nw.name(chosen))) : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? WRITE[S.write].name.replace(' (your key)', '') : S.write;
+  const write = nw ? (chosen === 'newest' || !chosen ? 'Newest ' + nw.label : pretty(nw.name(chosen))) : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? short(WRITE[S.write].name) : S.write;
   const chip = document.getElementById('engineChip');
   chip.innerHTML = '';
-  chip.append('Hearing: ', h('b', hear.replace(' (your key)', '')), h('br'), 'Writing: ', h('b', write));
+  const same = S.hear === S.write;
+  const icon = S.hear === 'cocoon' ? 'cloud' : S.hear === 'local' ? 'local' : 'key';
+  chip.append(h('span.ec-ic', { html: CHIP_ICON[icon] }),
+    h('span.ec-t', h('b', same ? short(WRITE[S.write] ? WRITE[S.write].name : hear).replace(/ \(Ollama or LM Studio\)$/, '') : hear),
+      h('span', same && S.write === 'cocoon' ? 'Transcription & notes' : same ? 'Hearing, and notes by ' + write : 'Hearing · notes by ' + write)));
+  chip.title = 'Hearing: ' + hear + '\nWriting: ' + write + '\nClick to change';
 }
-
 /* ── navigation ── */
 function go(v, arg) {
   view = v;
@@ -109,9 +119,21 @@ function go(v, arg) {
   ({ meetings, meeting: detail, import: Imports.whoView, sketch: Sketch.sketchView, people: More.peopleView, person: More.personView, map: More.mapView, dictation, templates: templatesView, models, settings: settingsView })[v](arg);
 }
 document.getElementById('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go(b.dataset.view); });
-document.getElementById('startBtn').addEventListener('click', async () => {
+async function startMeeting() {
   const r = await api.meeting.start({});
   if (!r.ok) toast(r.message || 'Couldn’t start', true);
+}
+const engineChip = document.getElementById('engineChip');
+engineChip.addEventListener('click', () => go('models'));
+engineChip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('models'); } });
+document.getElementById('builtMark').append(cocoonMark());
+/* ⌘K / Ctrl+K: the search box of this page, or the meetings search. */
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== 'k') return;
+  e.preventDefault();
+  let el = content.querySelector('[data-k]');
+  if (!el) { go('meetings'); el = content.querySelector('[data-k]'); }
+  if (el) { el.focus(); el.select && el.select(); }
 });
 api.home.onNavigate((arg) => {
   if (!arg) return;
@@ -136,8 +158,40 @@ api.updates.status().then(showUpdate);
 function showBrand() { const t = document.querySelector('.side-top'); t.innerHTML = ''; t.append(brandEl(S.look)); }
 
 /* ── Meetings ── */
+const IC = {
+  wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h.5M7 8.5v7M11 5v14M15 8.5v7M19 11v2"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l-1 6 3.5 3.5h-11L10 9z"/><path d="M12 12.5V21"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
+  sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M4.5 16.5 8 20l3.5-3.5M16 20V4M12.5 7.5 16 4l3.5 3.5"/></svg>',
+};
+const icon = (k) => h('span.ic', { html: IC[k] });
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+const sameDay = (a, b) => a.toDateString() === b.toDateString();
+/* "Today · 16 Dec", "Yesterday · 15 Dec", "Mon · 14 Dec", "Fri 14 Nov 2025" */
+function dayLabel(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return 'Undated';
+  const now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  const dm = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  if (sameDay(d, now)) return 'Today · ' + dm;
+  if (sameDay(d, y)) return 'Yesterday · ' + dm;
+  if (now - d < 6 * 864e5 && now > d) return d.toLocaleDateString(undefined, { weekday: 'short' }) + ' · ' + dm;
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+}
+const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+/* "Antonio, Ayyash and you", "Caesar and 4 others" */
+function whoLine(m) {
+  const names = m.people || [];
+  if (!names.length) return '';
+  const all = m.you ? [...names, 'you'] : names.slice();
+  const total = (m.peopleCount || names.length) + (m.you ? 1 : 0);
+  if (total > 3) return names[0] + ' and ' + (total - 1) + ' others';
+  return all.length === 1 ? all[0] : all.slice(0, -1).join(', ') + ' and ' + all[all.length - 1];
+}
+
 async function meetings(arg) {
-  const page = h('div.page');
+  const page = h('div.page.meetings-page');
   const ready = engineReady('hear', S.hear) && engineReady('write', S.write);
   const imp = Imports.meetingsBar(page);
   /* Find: results as you type; Enter asks, and the answer shows its trace. */
@@ -146,7 +200,7 @@ async function meetings(arg) {
   const showFound = (on) => { found.classList.toggle('hidden', !on); home.classList.toggle('hidden', on); };
   let asked = null;
   const finder = Find.bar({
-    placeholder: 'Find anything: a name, a company, a phrase… or ask “what happened with the venue?”',
+    placeholder: 'Search meetings, people or notes',
     value: (arg && arg.q) || '',
     onResults: (res, q) => {
       found.innerHTML = '';
@@ -158,38 +212,101 @@ async function meetings(arg) {
     onClear: () => { asked = null; found.innerHTML = ''; showFound(false); },
     onAsk: (q) => ask(q),
   });
+  finder.setAttribute('data-k', '');
+  finder.title = 'Find anything: a name, a company, a phrase… or ask a question and press Enter';
   function ask(q) {
     asked = { q, el: Find.answer(q) };
     found.querySelectorAll('.find-answer, .find-ask').forEach((x) => x.remove());
     found.prepend(asked.el);
     showFound(true);
   }
-  page.append(h('div.page-head', h('div.grow', h('h1', 'Meetings'), h('p', 'Every meeting is a folder of plain files on this computer. Drop a recording here to import it.')),
-    h('div.row', { style: 'gap:8px;align-items:center' }, h('button.btn.sm.ghost', { onclick: () => Exports.all(), title: 'Every meeting in one zip, locked with a password if you like' }, 'Download all'), imp.button)));
-  page.append(h('div.find-wrap', finder), found, home);
+  page.append(h('div.page-head', h('h1.grow', { title: 'Every meeting is a folder of plain files on this computer. Drop a recording here to import it.' }, 'Meetings'),
+    h('div.head-acts',
+      h('button.icon-btn.boxed', { onclick: () => Exports.all(), title: 'Download every meeting in one zip, locked with a password if you like', 'aria-label': 'Download all meetings' }, icon('download')),
+      imp.button,
+      h('button.btn.green.start', { onclick: startMeeting }, icon('wave'), 'Start meeting'))));
+  page.append(h('div.find-wrap', finder, h('kbd.k-hint', S.platform === 'darwin' ? '⌘ K' : 'Ctrl K')), found, home);
   home.append(imp.cards);
   if (!ready) home.append(welcome());
-  home.append(More.statsStrip());
-  const list = h('div.list');
-  home.append(list);
+  home.append(activity());
+  const bar = h('div.list-bar');
+  const list = h('div.mlist');
+  home.append(bar, list);
   content.append(page);
   if (finder.value) finder.run();
-  async function fill(q) {
-    const items = await api.meetings.list(q);
+  let items = [], filter = (arg && arg.filter) || 'all', newest = true;
+  function row(m) {
+    const draft = !m.hasNotes;
+    const needs = m.imported && m.imported.status === 'who';
+    const stopped = m.imported && ['stopped', 'failed'].includes(m.imported.status);
+    const sub = needs ? [h('span.tag.violet', 'Needs names'), ' Say who each voice is to get the notes']
+      : stopped ? [h('span.tag', 'Import stopped'), ' Open it to start again']
+      : draft ? 'No notes yet' : whoLine(m) || m.preview || 'Notes ready';
+    const pin = h('button.pin' + (m.pinned ? '.on' : ''), { title: m.pinned ? 'Unpin' : 'Pin it to the top of Pinned', 'aria-label': m.pinned ? 'Unpin' : 'Pin', 'aria-pressed': String(!!m.pinned),
+      onclick: async (e) => {
+        e.stopPropagation();
+        m.pinned = !m.pinned;
+        draw();
+        await api.meeting.update({ id: m.id, patch: { pinned: m.pinned } }).catch(() => { toast('Couldn’t pin that meeting', true); });
+      } }, icon('pin'));
+    return h('div.mrow', { tabindex: 0, onclick: () => go('meeting', m.id), onkeydown: (e) => { if (e.key === 'Enter') go('meeting', m.id); } },
+      h('div.mtile' + (draft ? '.draft' : ''), icon(draft ? 'doc' : 'wave')),
+      h('div.mmain', h('div.mt', m.title || 'Meeting'), h('div.ms', sub)),
+      h('div.mside',
+        draft && !needs && !stopped ? h('span.badge-draft', 'Draft') : null,
+        h('span.mtime', timeOf(m.started)),
+        h('span.mdur', m.duration ? fmtDur(m.duration) : m.imported ? 'imported' : ''),
+        pin));
+  }
+  function draw() {
+    const pinned = items.filter((m) => m.pinned), drafts = items.filter((m) => !m.hasNotes);
+    bar.innerHTML = '';
+    const pill = (key, label, n) => h('button.fpill' + (filter === key ? '.on' : ''), { onclick: () => { filter = key; draw(); } }, label, n ? h('span', String(n)) : null);
+    bar.append(pill('all', 'All meetings', items.length), pill('pinned', 'Pinned', pinned.length), pill('drafts', 'Drafts', drafts.length), h('div.grow'),
+      h('button.sort', { onclick: () => { newest = !newest; draw(); }, title: 'Change the order' }, icon('sort'), newest ? 'Newest first' : 'Oldest first'));
+    bar.classList.toggle('hidden', !items.length);
+    const shown = (filter === 'pinned' ? pinned : filter === 'drafts' ? drafts : items).slice()
+      .sort((a, b) => (newest ? 1 : -1) * String(b.started).localeCompare(String(a.started)));
     list.innerHTML = '';
     if (!items.length) {
-      list.append(h('div.empty-list', q ? 'Nothing matches “' + q + '”.' : h('div', h('b', 'No meetings yet.'), h('p', 'Start one from the button on the left, from the menu bar, or with ', h('kbd', S.hotkeys.panel.replace('CommandOrControl', S.platform === 'darwin' ? '⌘' : 'Ctrl').replace(/\+/g, ' ')), '. The panel sits beside your call; nothing joins the meeting.'))));
+      list.append(h('div.empty-list', h('div', h('b', 'No meetings yet.'), h('p', 'Start one with Start meeting, from the menu bar, or with ', h('kbd', S.hotkeys.panel.replace('CommandOrControl', S.platform === 'darwin' ? '⌘' : 'Ctrl').replace(/\+/g, ' ')), '. The panel sits beside your call; nothing joins the meeting.'))));
       return;
     }
-    for (const m of items) {
-      list.append(h('div.mtg', { onclick: () => go('meeting', m.id) },
-        h('div.t', m.title || 'Meeting'), h('div.d', fmtDate(m.started), m.duration ? ' · ' + fmtDur(m.duration) : '', m.imported ? ' · imported' : ''),
-        m.imported && m.imported.status === 'who' ? h('div.p', h('span.tag.violet', 'Needs names'), ' Say who each voice is to get the notes')
-          : m.imported && ['stopped', 'failed'].includes(m.imported.status) ? h('div.p', h('span.tag', 'Import stopped'), ' Open it to start again')
-          : h('div.p', m.hasNotes ? m.preview || 'Notes ready' : 'No notes written yet')));
+    if (!shown.length) {
+      list.append(h('div.empty-list', filter === 'pinned' ? 'Nothing pinned yet. Pin a meeting to keep it here.' : 'No drafts: every meeting has its notes.'));
+      return;
+    }
+    let day = null;
+    for (const m of shown) {
+      const label = dayLabel(m.started);
+      if (label !== day) { day = label; list.append(h('div.day-h', h('span', label))); }
+      list.append(row(m));
     }
   }
-  fill('');
+  items = await api.meetings.list('');
+  draw();
+}
+/* This week at a glance; "View activity" opens the full numbers. */
+function activity() {
+  const box = h('div.activity.hidden');
+  const full = h('div.act-full.hidden', More.statsStrip());
+  (async () => {
+    const d = await api.stats.dashboard().catch(() => null);
+    if (!d || !d.total) return;
+    box.classList.remove('hidden');
+    const max = Math.max(1, ...d.days.map((x) => x.count));
+    const spark = h('div.spark', { 'aria-hidden': 'true' }, d.days.slice(-14).map((x) => h('i' + (x.count ? '' : '.none'), { style: 'height:' + (x.count ? Math.max(25, Math.round((x.count / max) * 100)) : 14) + '%' })));
+    const parts = [plural(d.week, 'meeting') + ' this week'];
+    if (d.weekMinutes) parts.push((Math.round(d.weekMinutes / 6) / 10) + ' hours');
+    if (d.streak) parts.push(d.streak + '-day streak');
+    const more = h('button.act-more', { 'aria-expanded': 'false', onclick: () => {
+      const open = full.classList.toggle('hidden') === false;
+      more.setAttribute('aria-expanded', String(open));
+      more.textContent = open ? 'Hide activity' : 'View activity ›';
+    } }, 'View activity ›');
+    box.append(h('div.act-row', spark, h('div.act-t', parts.join(' · ')), h('div.grow'), more), full);
+  })();
+  return box;
 }
 /* The talk key: preset names, or a key the person pressed (code:<n>). */
 function holdNames() {

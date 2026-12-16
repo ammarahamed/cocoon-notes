@@ -11,32 +11,41 @@
 <div class="shell" id="shell">
   <header class="top" id="top">
     <div id="brand" class="brand-slot"></div>
-    <span class="status" id="status"><i></i><b id="clock">00:00</b></span>
+    <span class="status" id="status"><i></i><span id="statusWord">Recording</span><b id="clock">00:00</b></span>
+    <span class="eq" id="eq" title="Sound coming in" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
     <div class="grow"></div>
     <button class="icon-btn" id="privacyBtn" title="Privacy mode"></button>
-    <button class="icon-btn" id="collapseBtn" title="Minimise to a pill at the edge of the screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
     <button class="icon-btn" id="homeBtn" title="Open Cocoon Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    <button class="icon-btn" id="collapseBtn" title="Minimise to a pill at the edge of the screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
     <button class="icon-btn" id="closeBtn" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
 
   <div class="main" id="main">
     <div class="meta">
       <input id="title" class="title-input" placeholder="Meeting title" maxlength="140" spellcheck="false">
-      <div class="row meters">
-        <div class="meter" title="Your microphone"><span id="meLabel">Me</span><div class="bar"><i id="meMeter"></i></div></div>
-        <div class="meter" title="The computer's sound: everyone else on the call"><span>Them</span><div class="bar"><i id="themMeter"></i></div></div>
-        <select id="lang" class="mini-select" title="Language spoken">
-        </select>
-        <select id="mode" class="mini-select" title="On a call: your microphone is you, the computer's sound is the call. In the room: several people share your microphone, told apart by their voices.">
-          <option value="call">On a call</option><option value="room">In the room</option>
-        </select>
+      <div class="ctl-row">
+        <label class="pill-select" title="Online call: your microphone is you, the computer's sound is the call. In the room: several people share your microphone, told apart by their voices.">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          <select id="mode"><option value="call">Online call</option><option value="room">In the room</option></select>
+        </label>
+        <div class="grow"></div>
+        <label class="pill-select" title="Language spoken">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          <select id="lang"></select>
+        </label>
       </div>
+      <div class="audio-pill hidden" id="audioPill">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        <span id="audioPillText">Mic only · Call audio off</span>
+        <button type="button" class="linkish" id="audioHowBtn" aria-expanded="false">How to enable</button>
+      </div>
+      <div class="audio-how hidden" id="audioHow"></div>
       <div class="alert hidden" id="alert"></div>
     </div>
 
     <nav class="tabs" id="tabs">
-      <button data-tab="live" class="on">Live</button>
-      <button data-tab="people">People</button>
+      <button data-tab="live" class="on">Transcript</button>
+      <button data-tab="people">People<span class="tcount" id="peopleCount"></span></button>
       <button data-tab="ask" title="Live insights, your past meetings and the web">Insights</button>
       <button data-tab="notes">Notes</button>
     </nav>
@@ -45,7 +54,7 @@
     <section class="tab live on" data-pane="live">
       <div class="viewbar">
         <div class="seg" id="viewSeg" role="radiogroup" aria-label="What to show while the meeting runs">
-          <button type="button" data-v="transcript" role="radio" title="See every line as people speak">Transcript</button>
+          <button type="button" data-v="transcript" role="radio" title="See every line as people speak">Live words</button>
           <button type="button" data-v="quiet" role="radio" title="Nothing to read while you talk: it keeps recording, and the transcript, notes and insights appear when you stop">Just record</button>
         </div>
       </div>
@@ -65,21 +74,29 @@
       <div class="jump hidden" id="jump">↓ Latest</div>
       </div>
       <div class="whobar hidden" id="whoBar"></div>
-      <div class="pad">
-        <div class="row pad-head">
-          <span class="eyebrow">My notes</span>
+      <div class="pad" id="pad">
+        <div class="pad-head">
+          <button type="button" class="pad-toggle" id="padToggle" aria-expanded="true" title="Show or hide My notes">My notes<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button>
+          <span class="pad-info" tabindex="0" title="Type anything that matters to you: every point here ends up in the AI notes. Type “Alex: what they said” to put a name on that voice, or @Alex to name whoever spoke last. ⌘/Ctrl+Enter marks the time.">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          </span>
           <div class="grow"></div>
-          <button class="btn ghost sm" id="markBtn" title="Insert the time (⌘/Ctrl+Enter)">⏱ Mark time</button>
+          <button class="mark-btn" id="markBtn" title="Insert the time (⌘/Ctrl+Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Mark time</button>
         </div>
-        <textarea id="myNotes" placeholder="Type anything that matters to you. Your notes steer the AI notes: every point here ends up in them.&#10;Type “Alex: what they said” to put a name on that voice." spellcheck="true"></textarea>
-      </div>
-      <div class="shots" id="shotsRow">
-        <button class="btn sm" id="shotBtn" title="Screenshot the call (⌘/Ctrl+Shift+2)">📷 Screenshot</button>
-        <button class="btn sm" id="sketchBtn" title="Sketch something: it opens a drawing pad, and the AI reads it into the notes">✎ Sketch</button>
-        <button class="btn sm" id="photoBtn" title="Add a photo: a whiteboard, paper notes, a plan. You can also paste one here.">🖼 Photo</button>
-        <input type="file" id="photoFile" accept="image/*" multiple hidden>
-        <label class="row auto" title="Take a screenshot whenever the shared screen changes"><span class="toggle"><input type="checkbox" id="autoShots"><i></i></span><span class="hint">Auto</span></label>
-        <div class="strip grow" id="strip"></div>
+        <div class="pad-body" id="padBody">
+          <div class="pad-card">
+            <textarea id="myNotes" placeholder="Type anything that matters to you…" spellcheck="true"></textarea>
+            <div class="strip" id="strip"></div>
+          </div>
+          <div class="shots" id="shotsRow">
+            <button class="tool-btn" id="shotBtn" title="Screenshot the call (⌘/Ctrl+Shift+2)" aria-label="Screenshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+            <button class="tool-btn" id="sketchBtn" title="Sketch something: it opens a drawing pad, and the AI reads it into the notes" aria-label="Sketch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg></button>
+            <button class="tool-btn" id="photoBtn" title="Add a photo: a whiteboard, paper notes, a plan. You can also paste one here." aria-label="Photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg></button>
+            <input type="file" id="photoFile" accept="image/*" multiple hidden>
+            <div class="grow"></div>
+            <label class="row auto" title="Take a screenshot whenever the shared screen changes"><span class="hint">Auto screenshots</span><span class="toggle"><input type="checkbox" id="autoShots"><i></i></span></label>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -155,7 +172,7 @@
 
     <footer class="foot" id="foot">
       <button class="btn" id="pauseBtn">Pause</button>
-      <button class="btn green grow" id="stopBtn">Stop &amp; write notes</button>
+      <button class="btn green grow stop-btn" id="stopBtn"><i class="sq"></i>Stop &amp; write notes</button>
     </footer>
   </div>
 

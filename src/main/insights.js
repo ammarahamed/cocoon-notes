@@ -204,7 +204,7 @@ export function graph({ focus } = {}) {
       if (seenNames.has(p.name.toLowerCase())) continue;
       seenNames.add(p.name.toLowerCase());
       const [pid, c] = pidOf(p.name);
-      node(pid, 'person', c ? c.display : p.name, { person: c ? c.id : null });
+      node(pid, 'person', c ? (c.display || people.displayName(c)) : p.name, { person: c ? c.id : null });
       link(mid, pid, 'attended');
     }
     if (ins && ins.ai) {
