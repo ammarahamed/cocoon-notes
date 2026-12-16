@@ -2,7 +2,7 @@
 
 AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. Works in 35 languages: English, Sinhala, Tamil, Singlish (Sinhala mixed with English) and Tanglish (Tamil mixed with English), including people switching language mid-sentence, plus Hindi, Urdu, Bengali, Arabic, Chinese, Japanese, Spanish, French and 24 more, each fine mixed with English. Or let it detect the language.
 
-Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT licence.
+Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apache License 2.0.
 
 ## What it does
 
@@ -294,8 +294,8 @@ build/          App and tray icons
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The code is yours to use, change and share.
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The code is yours to use, change and share, in free or paid products. If you pass on a copy, keep the LICENSE and NOTICE files with it and say which files you changed. Contributions come under the same licence, patent grant included.
 
 Built by [Ammar Ahamed](https://ammarahamed.life) at [Cocoon](https://mycocoon.life).
 
-The Cocoon name, the "cocoon." wordmark and the Cocoon logo are trademarks of Cocoon and aren't covered by the MIT licence (see [TRADEMARKS.md](TRADEMARKS.md)). If you ship your own version, please give it your own name and icon.
+The Cocoon name, the "cocoon." wordmark and the Cocoon logo are trademarks of Cocoon and aren't covered by the Apache licence (see [TRADEMARKS.md](TRADEMARKS.md)). If you ship your own version, please give it your own name and icon.

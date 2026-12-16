@@ -8,7 +8,7 @@
     "name": "Cocoon",
     "url": "https://mycocoon.life"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "src/main/main.js",
   "scripts": {
@@ -51,7 +51,7 @@
   "build": {
     "appId": "life.mycocoon.notes",
     "productName": "Cocoon Notes",
-    "copyright": "© 2026 Cocoon (mycocoon.life). MIT licence.",
+    "copyright": "© 2026 Cocoon (mycocoon.life). Apache License 2.0.",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -61,6 +61,7 @@
       "build/icon.png",
       "build/tray*.png",
       "LICENSE",
+      "NOTICE",
       "package.json",
       "!**/*.map"
     ],

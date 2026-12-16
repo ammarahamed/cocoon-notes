@@ -1349,7 +1349,7 @@ async function settingsView(arg) {
     h('p', h('b', 'Cocoon keeps only what Cocoon Cloud needs: '), 'your email, name, access code and how many meetings you start each day. Your keys and calendar link stay encrypted on this computer.'),
     h('p.hint', 'Tell people when you’re taking notes. ', h('a', { href: POLICY, target: '_blank' }, 'Read the privacy policy'))));
   page.append(h('h2.section', 'About'), h('div.card', h('p', h('b', 'Cocoon Notes ' + S.version), ' · Built by Cocoon in Sri Lanka · Free and open for all · ', h('a', { href: 'https://mycocoon.life/notes-app', target: '_blank' }, 'mycocoon.life/notes-app')),
-    h('p.hint', 'Open source under the MIT licence. The Cocoon name and logo are Cocoon’s trademarks.'),
+    h('p.hint', 'Open source under the Apache License 2.0. The Cocoon name and logo are Cocoon’s trademarks.'),
     h('p.hint.credit', 'Built by ', h('a', { href: 'https://ammarahamed.life', target: '_blank' }, 'Ammar Ahamed'))));
   content.append(page);
   if (arg && arg.focus) { const el = document.getElementById(arg.focus); el && el.scrollIntoView({ block: 'start' }); }

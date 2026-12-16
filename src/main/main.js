@@ -1342,7 +1342,7 @@ app.whenReady().then(async () => {
   updateTray();
 
   if (isMac) {
-    app.setAboutPanelOptions({ applicationName: 'Cocoon Notes', applicationVersion: app.getVersion(), copyright: '© 2026 Cocoon · mycocoon.life · MIT licence', website: 'https://mycocoon.life/notes-app' });
+    app.setAboutPanelOptions({ applicationName: 'Cocoon Notes', applicationVersion: app.getVersion(), copyright: '© 2026 Cocoon · mycocoon.life · Apache License 2.0', website: 'https://mycocoon.life/notes-app' });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: app.name, submenu: [
         { role: 'about' },

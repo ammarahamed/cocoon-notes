@@ -1,6 +1,6 @@
 /* Cocoon Notes kit: markdown → HTML, markdown → Word (.docx), and Word / text
  * template → markdown. No dependencies; runs in any modern browser and in the
- * Cocoon Notes desktop app (which ships the same file, MIT licensed).
+ * Cocoon Notes desktop app (which ships the same file, Apache 2.0 licensed).
  *
  *   NotesKit.toHtml(md)            safe HTML for display or rich copy
  *   NotesKit.toDocx(md, opts)      Blob of a .docx (opts.footer optional)

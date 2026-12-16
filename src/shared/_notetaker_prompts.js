@@ -2,7 +2,7 @@
  * functions/api/notetaker.js) and the desktop app (github.com/ammarahamed/
  * cocoon-notes, src/shared/_notetaker_prompts.js, the same file). Keep the two
  * copies identical: whichever engine hears or writes, the result should read
- * the same. MIT licence, © 2026 Cocoon (mycocoon.life). */
+ * the same. Apache License 2.0, © 2026 Cocoon (mycocoon.life). */
 import { templateRules } from './_notetaker_templates.js';
 
 /* Languages beyond Sri Lanka's three. Each can be mixed with English. */
