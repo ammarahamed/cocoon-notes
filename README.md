@@ -15,7 +15,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 - Privacy mode (on by default): the panel, the pill and the dictation bar ask the system to leave them out of screen shares, recordings and screenshots, even of the whole screen, so only you see your notes and insights. Switch it with the eye at the top of the panel or in Settings › Meetings. Off, they show like any other window. Either way the app's own screenshots of the call leave them out. On newer Macs some apps can still capture a protected window, and a camera pointed at the screen sees everything, so check once before an important call.
 - Transcript or Just record: a switch at the top of the panel. Just record shows only that it's recording (and how many lines it has heard), with your notes pad; no lines, speaker questions or insight cards while you talk, so there's nothing to keep checking. It keeps hearing and naming voices behind the scenes, and the transcript, notes and insights appear when you stop. Switch any time, or pick the default in Settings › Meetings.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
-- One click copies a short message telling everyone you're taking notes, ready to paste into the meeting chat.
+- Consent at the start: when notes start, a card asks you to tell everyone, with the words ready to paste into the chat. Or let it say "Cocoon Notes is taking notes of this meeting" out loud through your speakers at the next pause (Settings › Meetings › Consent at the start: Remind me, Say it for me or Off; the words can be changed). It then listens for a minute in English, Sinhala and Tamil. If someone says no, it asks whether to stop and move the meeting to the Trash or keep going. What happened is kept with the meeting and shown on its page. On headphones only you hear the spoken version, so tell people yourself.
 - Connect your Google or Outlook calendar with its private iCal link (Settings › Calendar). The Meetings page shows what's coming up; starting notes from a meeting brings its title, the people invited and the agenda from the invite, and a nudge appears when it begins. **Join** opens the call link and starts notes together.
 
 **Live insights, beside the call**
@@ -101,7 +101,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 
 **Bring in a recording**
 - Import an MP3, WAV, M4A, MP4, MOV or other recording up to 2 GB: drop it on the Meetings page or use **Import recording**.
-- It finds each voice and asks who they might be, then transcribes speaker by speaker and writes the notes. The file's name, size and date stay with the meeting, and a copy of the recording is kept in the meeting's folder.
+- It finds each voice and asks who they might be, then transcribes speaker by speaker and writes the notes. The file's name, size and date stay with the meeting, and a copy of the recording is kept in the meeting's folder unless you untick "Keep a copy of the file".
 
 **Keeping up to date**
 - Once a day the app asks mycocoon.life whether a newer version is out, sending only its own version number. When there is one, a note appears in the sidebar with **Download** and **Later**, and your computer shows one notification.
@@ -273,6 +273,7 @@ build/          App and tray icons
 
 ## Privacy
 
+- No recording is made of a live meeting. Its sound is held in memory only while it's turned into words, a few seconds at a time, then dropped; nothing is written to disk.
 - Audio goes only to the chosen hearing model and isn't stored by Cocoon Cloud. With live words, the app streams the meeting's sound to the live speech model while you record, over a connection opened with a token that works once; otherwise it sends short clips. With local models, nothing leaves the device.
 - Transcripts, notes, screenshots, sketches and photos are stored as plain files on the device. Deleting a meeting or a picture moves it to the Trash.
 - On a Mac, each meeting folder can be opened only by your user account (folders made before 1.1.4 are switched to that the next time the app opens). Windows already keeps your Documents to you.
@@ -289,7 +290,7 @@ build/          App and tray icons
 - A calendar's private link is kept encrypted on the device (with the system keychain) and is never shown again or written to the log. The app reads the calendar straight from Google, Microsoft or whoever hosts it, over https, every 10 minutes; nothing about your calendar goes to Cocoon. Disconnect it in Settings › Calendar, and reset the link in your calendar's settings if it was ever shared.
 - Adding a model from Hugging Face asks huggingface.co about that model (its name and files) and nothing else: no meeting, key or account goes with it.
 - Long recordings are listened to on the device, so importing a two-hour file needs a few GB of free memory.
-- Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.
+- Tell people when you're taking notes, and get consent where the law asks for it. The consent check at the start helps: it reminds you or says it for you, reads the replies, and keeps a record. It reads replies from the transcript, so it can miss or mishear one; it never stops a meeting by itself.
 - The full privacy policy, including what Cocoon Cloud keeps: [mycocoon.life/privacy#notes](https://mycocoon.life/privacy#notes).
 
 ## Licence

@@ -24,6 +24,7 @@ import { LiveStream } from './live.js';
 import { Room, parsePeople, uniquePeople, NEW, SURE } from './speakers.js';
 import { followLook, brandEl } from './look.js';
 import { consentText } from '../shared/consent.js';
+import { createConsent } from './panel-consent.js';
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
@@ -73,6 +74,40 @@ function toast(msg, err) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), err ? 4200 : 2200);
 }
+
+/* Consent at the start (panel-consent.js): tell everyone, listen for a no,
+   keep a record with the meeting. */
+const consent = createConsent({
+  el: $('consent'), h, api, toast,
+  settings: () => settings, meeting: () => M, elapsed: () => elapsed(),
+  lines: () => lines, said: (l) => said(l), whoOf: (l) => whoOf(l),
+  roomMode: () => room.mode,
+  quietFor: () => (Date.now() - Math.max(0, ...Object.values(tracks).map((t) => t.lastSpeech || 0))) / 1000,
+  /* The app's own voice, heard back through the speakers: not a person. */
+  drop: (l) => {
+    if (l.gone) return;
+    l.gone = true;
+    endSwitch(l);
+    if (l.counted) { const v = room.get(l.voice); if (v) v.lines--; l.counted = false; relabel(); }
+    l.el.classList.add('gone');
+    setTimeout(() => l.el.remove(), 900);
+  },
+  /* Someone said no and you chose Stop and delete. */
+  discard: async () => {
+    const id = M && M.id;
+    state = 'ending'; setStatus();
+    await saving.catch(() => {});
+    for (const t of Object.values(tracks)) { try { t.track.stop(); if (t.live && !t.live.failed) t.live.finish(); } catch { /* already stopped */ } }
+    pending = []; refineQ = [];
+    await api.meeting.end().catch(() => {});
+    const gone = !!id && await api.meeting.remove(id).then(() => true, () => false);
+    state = 'done'; setStatus();
+    $('transcript').innerHTML = '';
+    lines = [];
+    if (gone) { toast('Stopped. The meeting is in the Trash.'); setTimeout(() => api.panel.close().catch(() => {}), 1600); }
+    else toast('Stopped, but the meeting couldn’t be moved to the Trash. Delete it from Meetings.', true);
+  },
+});
 const elapsed = () => {
   if (!M) return 0;
   const now = state === 'paused' ? pausedAt : Date.now();
@@ -106,6 +141,7 @@ async function begin(meeting) {
   await startMic();
   await startSystem();
   tick();
+  consent.start();
 }
 
 async function startMic() {
@@ -637,6 +673,7 @@ function tick() {
     if (now - lastTidy > 30_000) { lastTidy = now; if (room.tidy().length) relabel(); }
     if (now - lastAI > 60_000) { lastAI = now; aiPass(false); }
   }
+  consent.tick();
   setTimeout(tick, 500);
 }
 function alertBox(msg, action) {
@@ -739,11 +776,13 @@ $('lang').addEventListener('change', () => {
 $('consentBtn').addEventListener('click', async () => {
   await navigator.clipboard.writeText(consentText(settings));
   toast('Consent message copied: paste it in the meeting chat');
+  consent.copied();
 });
 
 async function stop() {
   if (state === 'done' || state === 'ending') return;
   state = 'ending'; setStatus();
+  consent.hush();
   for (const t of Object.values(tracks)) { t.chunker.flush(); t.track.stop(); }
   for (const t of Object.values(tracks)) t.level = 0;
   /* the last live words, then the last clips */
@@ -766,6 +805,7 @@ async function stop() {
   await Promise.race([aiPass(true), new Promise((r) => setTimeout(r, 25_000))]).catch(() => {});
   /* Short bits nobody named join the voice they clearly sound like. */
   if (room.settle().length) relabel();
+  await consent.onStop();
   await commit(true);
   await saveMeta();
   if (voiceOn && settings.speakers && settings.speakers.remember) await api.voice.save(room.prints()).catch(() => {});
@@ -1597,7 +1637,9 @@ window.addEventListener('beforeunload', () => { commit(true); });
 window.__notes = {
   state: () => state,
   tracks: () => Object.keys(tracks),
+  trackFrom: () => Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.from])),
   queue: () => ({ pending: pending.length, inFlight, liveBusy, refining, refineQ: refineQ.length }),
+  consent: () => ({ record: consent.record(), card: $('consent').classList.contains('hidden') ? '' : $('consent').innerText }),
   live: () => ({ on: liveOn, tracks: Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.live ? t.live.status() : null])),
     partial: Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, t.liveLine && !t.liveLine.gone ? t.liveLine.text : ''])) }),
   lines: () => lines.map((l) => ({ who: l.who, label: whoOf(l), voice: l.voice, t: Math.round(l.t), text: l.text, pending: !!l.pending, gone: !!l.gone, failed: !!l.failed, lang: l.lang || '', switchable: !!l.switchable, rehearing: !!l.rehearing, committed: !!l.committed })),

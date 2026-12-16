@@ -43,6 +43,24 @@ body { overflow: hidden; background: transparent; }
 .alert { margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: var(--amber-soft); border: 1px solid var(--amber-line); font-size: 12.5px; line-height: 1.45; color: var(--amber-ink); }
 .alert button { margin-top: 6px; }
 
+/* Consent at the start (panel-consent.js) */
+.consent { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; color: var(--ink); }
+.consent.warn { background: var(--red-soft); border-color: var(--red-line); }
+.consent.ok { background: var(--green-soft); border-color: var(--green-line); }
+.consent .cs-head { display: flex; align-items: center; gap: 8px; }
+.consent .cs-head b { font-size: 13px; }
+.consent .cs-left { margin-left: auto; color: var(--mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.consent .cs-x { margin-left: auto; border: 0; background: none; padding: 0 2px; color: var(--mute-2); font-size: 17px; line-height: 1; cursor: pointer; }
+.consent .cs-left + .cs-x { margin-left: 2px; }
+.consent .cs-x:hover { color: var(--ink); }
+.consent .cs-text { margin: 4px 0 0; }
+.consent .cs-hint { margin: 4px 0 0; color: var(--mute); }
+.consent .cs-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.consent .cs-replies { margin: 6px 0 0; padding: 0; list-style: none; }
+.consent .cs-replies li { margin-top: 3px; overflow-wrap: anywhere; }
+.consent .cs-who { font-weight: 600; }
+.consent .cs-no { color: var(--red-ink); font-weight: 600; }
+
 .tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .tabs button { border: 0; background: none; padding: 9px 6px 8px; margin: 0 2px -1px; font-weight: 600; font-size: 13.5px; color: var(--mute); border-bottom: 2.5px solid transparent; white-space: nowrap; }
 .tabs button:hover { color: var(--ink); }

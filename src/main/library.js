@@ -7,8 +7,10 @@
  *     my-notes.md      what the user typed during the meeting
  *     notes.md         the finished notes
  *     screenshots/     001.jpg, 002.jpg …
- *     audio/           me.webm, them.webm (only when "keep audio" is on)
- */
+ *     recording/       an imported recording, only if you chose to keep a copy
+ *
+ * A live meeting's sound is never written here: it is held in memory only
+ * long enough to turn it into words, then dropped. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { shell } from 'electron';
@@ -87,12 +89,6 @@ export function shotsForModel(id, max = 6) {
   const kept = (m.shots || []).filter((s) => s.use !== false);
   const pick = max <= 0 ? [] : kept.length <= max ? kept : max === 1 ? [kept[kept.length - 1]] : Array.from({ length: max }, (_, i) => kept[Math.round(i * (kept.length - 1) / (max - 1))]);
   return pick.map((s) => { try { return fs.readFileSync(path.join(d, s.file)).toString('base64'); } catch { return null; } }).filter(Boolean);
-}
-
-export function audioPath(id, track) {
-  const d = path.join(dirOf(id), 'audio');
-  fs.mkdirSync(d, { recursive: true });
-  return path.join(d, track === 'me' ? 'me.webm' : 'them.webm');
 }
 
 export function get(id) {

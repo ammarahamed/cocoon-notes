@@ -37,7 +37,6 @@ const DEFAULTS = {
   includeShots: true,
   // meetings
   meetingsDir: '',
-  keepAudio: false,
   // updates: ask mycocoon.life once a day whether a newer version is out
   checkUpdates: true,
   updateCheckedAt: '',         // when the site was last asked
@@ -62,6 +61,9 @@ const DEFAULTS = {
   // the small pill a meeting shrinks to at the edge of the screen
   dock: { logo: 'cocoon', colour: 'dark', size: 'regular', hover: true, lines: true, newVoice: true, named: true, startMin: false, y: 0.38 },
   consentText: '',             // '' = the default for the engines in use (shared/consent.js)
+  // Consent at the start: remind (a card in the panel) | speak (also said out
+  // loud through the speakers) | off. spoken: '' = the default for the engines.
+  consent: { mode: 'remind', spoken: '' },
   // dictation
   dictation: {
     enabled: true,

@@ -28,7 +28,7 @@ const kit = globalThis.NotesKit;
 const deflate = promisify(zlib.deflateRaw);
 const pbkdf2 = promisify(crypto.pbkdf2);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const MEDIA = new Set(['audio', 'recording']);   // big: only when asked for
+const MEDIA = new Set(['recording']);   // an imported recording: big, only when asked for
 const LIMIT = 0xffff0000;                        // a plain zip tops out near 4 GB
 export const MIN_PASSWORD = 8;
 
@@ -160,7 +160,7 @@ const README = (n, locked, media) => [
   '  insights.json   topics, people and talk time',
   '  meeting.json    title, date, language and the list of pictures',
   '  screenshots/, sketches/, photos/   pictures from the meeting',
-  media ? '  audio/, recording/   the sound, where it was kept' : '  (recordings and audio were left out of this download)',
+  media ? '  recording/      the imported recording, where you kept a copy' : '  (imported recordings were left out of this download)',
   '',
   'The .md files open in any text editor, Word, Notion or Obsidian.',
   '',

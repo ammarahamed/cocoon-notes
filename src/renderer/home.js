@@ -1,7 +1,7 @@
 /* The main window: meetings, dictation, templates, models, settings. */
 import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel } from '../shared/local-models.js';
 import { LANG_NAMES, fillLangSelect } from './langs.js';
-import { consentText, consentToSave, consentDefault } from '../shared/consent.js';
+import { consentText, consentToSave, consentDefault, consentMode, spokenText, spokenToSave, spokenDefault, pickVoice } from '../shared/consent.js';
 import * as More from './home-more.js';
 import * as Imports from './home-import.js';
 import * as Sketch from './home-sketch.js';
@@ -347,12 +347,61 @@ function welcome() {
 }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
+/* A meeting's consent record (panel-consent.js): a tag by the date, and
+   what was said when you open it. */
+const CONSENT_TAG = {
+  agreed: ['green', 'Everyone agreed'], 'no-objection': ['green', 'Nobody objected'],
+  'kept-going': ['amber', 'Kept going after a no'], objected: ['red', 'Someone may have said no'],
+  listening: ['green', 'Nobody objected'], 'not-announced': ['amber', 'Not announced'], skipped: ['', 'Consent check skipped'],
+};
+const CONSENT_HOW = { spoken: 'Said out loud by Cocoon Notes', said: 'You said it', chat: 'Copied for the chat', told: 'You marked it as told' };
+function consentRecord(c) {
+  if (!c || !c.outcome || !CONSENT_TAG[c.outcome]) return { tag: null, box: '' };
+  const [color, word] = CONSENT_TAG[c.outcome];
+  const at = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+  const a = c.announced;
+  const box = h('div.consent-rec.hidden',
+    h('p', a ? (CONSENT_HOW[a.how] || 'Announced') + ' at ' + at(a.t || 0) + (a.text ? ': “' + a.text + '”' : '.') : 'It wasn’t announced in the panel.'),
+    (c.replies || []).length
+      ? h('ul', (c.replies || []).map((r) => h('li', h('span.hint', at(r.t || 0) + ' '), h('b', (r.who || 'Someone') + ': '), '“' + r.text + '”', r.said === 'no' ? h('span.no', ' sounded like no') : r.said === 'yes' ? h('span.yes', ' sounded like yes') : null)))
+      : a ? h('p.hint', 'No replies were heard in the minute after.') : null,
+    c.decidedBy === 'you' ? h('p.hint', c.outcome === 'agreed' ? 'You marked that everyone agreed.' : 'You chose to keep going.') : null,
+    h('p.hint', 'Read from the transcript, so it can miss or mishear a reply.'));
+  const tag = h('button.tag.consent-tag' + (color ? '.' + color : ''), { type: 'button', title: 'Consent at the start: show what was said', onclick: () => box.classList.toggle('hidden') }, word);
+  return { tag, box };
+}
+
+/* Settings › Meetings: consent at the start. */
+function consentSettings() {
+  const spoken = h('textarea', { rows: 3, value: spokenText(S), onchange: (e) => { const v = spokenToSave(e.target.value); save({ consent: { spoken: v } }); if (!v) e.target.value = spokenDefault(S); } });
+  const tryBtn = h('button.btn.sm', { onclick: async () => {
+    if (!('speechSynthesis' in window)) return;
+    if (speechSynthesis.speaking) { speechSynthesis.cancel(); tryBtn.textContent = 'Try it'; return; }
+    const u = new SpeechSynthesisUtterance(spoken.value.trim() || spokenDefault(S));
+    const v = await pickVoice();
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.onend = u.onerror = () => { tryBtn.textContent = 'Try it'; };
+    tryBtn.textContent = 'Stop';
+    speechSynthesis.speak(u);
+  } }, 'Try it');
+  return h('div', null,
+    setrow('Consent at the start', 'When notes start, the panel asks you to tell everyone, or says it out loud for you. Then it listens for a minute: if someone says no, it asks whether to stop and delete the meeting or keep going. What happened is kept with the meeting.',
+      select(consentMode(S), { remind: 'Remind me', speak: 'Say it for me', off: 'Off' }, (v) => save({ consent: { mode: v } }))),
+    h('label.field', { style: 'margin-top:10px' }, h('span', 'What it says out loud'), spoken),
+    h('div.row', { style: 'gap:8px;margin-top:6px;align-items:center' }, tryBtn,
+      h('span.hint', 'It plays through your speakers, so the call hears it. On headphones only you do: tell them yourself.')),
+    h('label.field', { style: 'margin-top:12px' }, h('span', 'Consent message for the chat (copied from the panel)'),
+      h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } })),
+    h('p.hint', 'Left as they are, both follow your engines: they mention an AI service unless both hearing and writing run on this computer. Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.'));
+}
+
 /* ── one meeting ── */
 async function detail(arg) {
   const id = arg && typeof arg === 'object' ? arg.id : arg;
   let m = await api.meeting.get(id);
   let notes = m.notes || '';
   const page = h('div.page');
+  const consentRec = consentRecord(m.consent);
   const title = h('input.detail-title.grow', { value: m.title || '', placeholder: 'Untitled meeting', onchange: (e) => api.meeting.update({ id, patch: { title: e.target.value.trim() } }) });
   page.append(
     h('div.detail-head', h('button.btn.ghost.sm', { onclick: () => go('meetings') }, '← Meetings'), h('div.grow'),
@@ -364,7 +413,9 @@ async function detail(arg) {
       m.lang ? h('span.tag', LANGS[m.lang] || m.lang) : null, m.engine ? h('span.tag.green', 'Notes: ' + m.engine) : null,
       m.shots.length ? h('span.tag.violet', m.shots.length + ' screenshot' + (m.shots.length > 1 ? 's' : '')) : null,
       (m.sketches || []).length ? h('span.tag.violet', m.sketches.length + ' sketch' + (m.sketches.length > 1 ? 'es' : '')) : null,
-      (m.photos || []).length ? h('span.tag.violet', m.photos.length + ' photo' + (m.photos.length > 1 ? 's' : '')) : null),
+      (m.photos || []).length ? h('span.tag.violet', m.photos.length + ' photo' + (m.photos.length > 1 ? 's' : '')) : null,
+      consentRec.tag),
+    consentRec.box,
     Imports.sourceLine(m) || '');
   const tabs = h('div.subtabs');
   const body = h('div');
@@ -1177,9 +1228,7 @@ async function settingsView(arg) {
     setrow('Privacy mode', 'On: the meeting panel, the pill and the dictation bar stay out of screen shares, recordings and screenshots, even of your whole screen, so only you see your notes and insights. Off: they show like any other window. Either way, the app’s own screenshots of the call leave them out. Switch it any time with the eye in the panel.', toggle(S.hideFromShare, (v) => save({ hideFromShare: v }))),
     setrow('Keep the panel on top', '', toggle(S.panelPinned, (v) => save({ panelPinned: v }))),
     setrow('Panel side', '', select(S.panelSide, { right: 'Right', left: 'Left' }, (v) => save({ panelSide: v }))),
-    h('label.field', { style: 'margin-top:10px' }, h('span', 'Consent message (copied from the panel, to paste in the meeting chat)'),
-      h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } })),
-    h('p.hint', 'Left as it is, it follows your engines: it mentions an AI service unless both hearing and writing run on this computer. Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
+    consentSettings()));
 
   /* Calendar: a private link, read by this computer */
   page.append(h('h2.section', 'Calendar'), Cal.settings());

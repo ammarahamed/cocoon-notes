@@ -123,7 +123,7 @@ export async function all() {
   const close = sheet('Download all your meetings', [
     h('div.imp-file', h('b', sz.meetings + (sz.meetings === 1 ? ' meeting' : ' meetings')), h('span.hint', '  ·  about ' + fmtBytes(Math.max(sz.bytes, 1)) + ' in one zip')),
     h('p.hint', 'Each meeting folder as it is on this computer: notes, transcript, your notes, topics and pictures, with a READ ME. Unzip it into your Cocoon Notes folder to put meetings back.'),
-    sz.media ? h('label.mini-check', media, ' Include recordings and audio (' + fmtBytes(sz.media) + ' more)') : null,
+    sz.media ? h('label.mini-check', media, ' Include imported recordings (' + fmtBytes(sz.media) + ' more)') : null,
     lock.el, prog.bar,
     h('p.hint', 'Made on this computer. Nothing is uploaded, and no settings, keys or voice prints go in it.')], go);
   async function run() {
