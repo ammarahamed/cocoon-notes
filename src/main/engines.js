@@ -11,6 +11,7 @@
 import { app } from 'electron';
 import Anthropic from '@anthropic-ai/sdk';
 import { getSettings, getKey } from './store.js';
+import { netMessage, isNetError, hostName, isLocal } from './neterr.js';
 import * as P from '../shared/_notetaker_prompts.js';
 import { TEMPLATE_BY_ID } from '../shared/_notetaker_templates.js';
 import { pickNewest, writingModels, GEMINI_NEWEST_NOW } from '../shared/_gemini_newest.js';
@@ -25,20 +26,30 @@ export class EngineError extends Error {
   constructor(message, code, status) { super(message); this.code = code || 'engine_error'; this.status = status || 0; }
 }
 
+/* fetch, but a failed connection says why, in words (src/main/neterr.js).
+   The code stays 'offline' whatever the cause. */
+async function reach(name, url, init, opts) {
+  try { return await fetch(url, init); } catch (e) {
+    if (e instanceof EngineError) throw e;
+    throw new EngineError(netMessage(e, name, opts), 'offline');
+  }
+}
+/* What to call an OpenAI-style address: the service, or the host typed. */
+const KNOWN_HOSTS = { 'api.openai.com': 'OpenAI', 'openrouter.ai': 'OpenRouter', 'api.roar-ai.com': 'Roar AI' };
+const serviceOf = (base) => {
+  const host = hostName(base);
+  return KNOWN_HOSTS[host] ? { name: KNOWN_HOSTS[host] } : { name: host, typed: true, local: isLocal(base) };
+};
+
 /* ── Cocoon Cloud ── */
 export async function cocoon(op, body, timeoutMs = 60_000) {
   const s = getSettings();
-  let res;
-  try {
-    res = await fetch(COCOON_API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Cocoon-Client': client() },
-      body: JSON.stringify({ op, email: s.cocoonEmail, code: (body && body.code) || await getKey('cocoonCode'), ...body }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    throw new EngineError('Could not reach Cocoon Cloud. Check your internet connection.', 'offline');
-  }
+  const res = await reach('Cocoon Cloud', COCOON_API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Cocoon-Client': client() },
+    body: JSON.stringify({ op, email: s.cocoonEmail, code: (body && body.code) || await getKey('cocoonCode'), ...body }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   let data = {};
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!res.ok || data.ok === false) {
@@ -61,6 +72,7 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
   const key = await getKey('gemini');
   if (!key) throw new EngineError('Add your Gemini API key in Settings › Models.', 'no_key');
   const errs = [];
+  let net = null, other = false;
   for (const model of [...new Set(models.filter(Boolean))]) {
     if (dead.has(model) || (busy.get(model) || 0) > Date.now()) continue;
     const thinking = /^gemini-4/.test(model) ? { thinkingLevel: 'low' } : { thinkingLevel: level };
@@ -74,6 +86,7 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
           body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts }], generationConfig, ...(tools ? { tools } : {}) }),
           signal: AbortSignal.timeout(timeoutMs),
         });
+        other = true;
         if (res.status === 404) { dead.add(model); errs.push(model + ' 404'); break; }
         if (res.status === 400 || res.status === 403) {
           const t = await res.text();
@@ -89,10 +102,13 @@ async function geminiGenerate(models, system, parts, { maxTokens = 4096, level =
         errs.push(model + ' empty'); break;
       } catch (e) {
         if (e instanceof EngineError) throw e;
+        if (isNetError(e)) net = e; else other = true;
         busy.set(model, Date.now() + 30_000); errs.push(model + ' ' + (e.message || e)); break;
       }
     }
   }
+  /* Nothing got through at all: that's the connection, not Gemini. */
+  if (net && !other) throw new EngineError(netMessage(net, 'Gemini'), 'offline');
   throw new EngineError('Gemini could not answer: ' + errs.join(' | '), 'gemini_failed');
 }
 
@@ -181,7 +197,7 @@ async function geminiTranscribe(wav, { lang, smart, sourceText }) {
   if (lang === 'en') tc.language_codes = ['en-US', 'en-GB', 'en-IN'];
   if (sourceText) tc.mode = { type: 'smart', source_text: sourceText };
   else if (smart) tc.mode = 'smart';
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+  const res = await reach('Gemini', 'https://generativelanguage.googleapis.com/v1beta/interactions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({
@@ -224,9 +240,10 @@ async function chat(base, key, model, system, text, images, maxTokens, mustSee =
     body: JSON.stringify({ model, [opts.tokenField || 'max_completion_tokens']: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: c }] }),
     signal: AbortSignal.timeout(240_000),
   });
+  const where = serviceOf(base);
   let res;
   try { res = await send(content); } catch (e) {
-    throw new EngineError('Could not reach ' + base + '. ' + (/localhost|127\.0\.0\.1/.test(base) ? 'Is Ollama or LM Studio running?' : ''), 'offline');
+    throw new EngineError(netMessage(e, where.name, where), 'offline');
   }
   /* A text-only local model refuses images: try again without them. */
   if (!res.ok && images && images.length && res.status < 500) {
@@ -267,6 +284,8 @@ async function claude(model, system, text, images, maxTokens) {
     return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
   } catch (e) {
     if (e instanceof EngineError) throw e;
+    /* The library's connection error is a kind of APIError: ask first. */
+    if (e instanceof Anthropic.APIConnectionError || isNetError(e)) throw new EngineError(netMessage(e, 'Claude'), 'offline');
     if (e instanceof Anthropic.AuthenticationError) throw new EngineError('Claude did not accept your API key.', 'bad_key', 401);
     if (e instanceof Anthropic.RateLimitError) throw new EngineError('Claude is rate-limiting this key. Try again in a minute.', 'rate_limited', 429);
     if (e instanceof Anthropic.APIError) throw new EngineError('Claude: ' + e.status + ' ' + e.message, 'claude_failed', e.status);
@@ -380,7 +399,7 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'clip.wav');
       if (ISO3[lang] || P.WORLD_LANGS[lang]) form.append('language_code', ISO3[lang] || lang);
       form.append('tag_audio_events', 'false');
-      const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
+      const res = await reach('ElevenLabs', 'https://api.elevenlabs.io/v1/speech-to-text', {
         method: 'POST', headers: { 'xi-api-key': key }, body: form, signal: AbortSignal.timeout(45_000),
       });
       if (res.status === 401) throw new EngineError('ElevenLabs did not accept your API key.', 'bad_key', 401);
@@ -396,7 +415,7 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'clip.wav');
       if (lang !== 'mix' && lang !== 'any') form.append('language', lang);
       if (s.vocab) form.append('prompt', s.vocab.slice(0, 600));
-      const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      const res = await reach('OpenAI', 'https://api.openai.com/v1/audio/transcriptions', {
         method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form, signal: AbortSignal.timeout(45_000),
       });
       if (res.status === 401) throw new EngineError('OpenAI did not accept your API key.', 'bad_key', 401);
@@ -413,10 +432,9 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
       form.append('file', new Blob([buf], { type: 'audio/wav' }), 'clip.wav');
       if (lang !== 'mix' && lang !== 'any') form.append('language', lang);
       if (s.vocab) form.append('prompt', s.vocab.slice(0, 600));
-      let res;
-      try {
-        res = await fetch(safeBase(s.customBase) + '/audio/transcriptions', { method: 'POST', headers: key ? { Authorization: 'Bearer ' + key } : {}, body: form, signal: AbortSignal.timeout(45_000) });
-      } catch (e) { if (e instanceof EngineError) throw e; throw new EngineError('Could not reach ' + s.customBase + '.', 'offline'); }
+      const base = safeBase(s.customBase);
+      const res = await reach(hostName(base), base + '/audio/transcriptions', { method: 'POST', headers: key ? { Authorization: 'Bearer ' + key } : {}, body: form, signal: AbortSignal.timeout(45_000) },
+        { typed: true, local: isLocal(base) });
       if (res.status === 401) throw new EngineError('Your service did not accept the key.', 'bad_key', 401);
       if (!res.ok) throw new EngineError(s.customHearModel + ': ' + res.status + ' ' + (await res.text()).slice(0, 160), 'stt_failed', res.status);
       const data = await res.json();
@@ -448,12 +466,9 @@ export async function liveToken() {
   if (s.hear === 'elevenlabs') {
     const key = await getKey('elevenlabs');
     if (!key) throw new EngineError('Add your ElevenLabs API key in Settings › Models.', 'no_key');
-    let res;
-    try {
-      res = await fetch('https://api.elevenlabs.io/v1/single-use-token/realtime_scribe', {
-        method: 'POST', headers: { 'xi-api-key': key }, signal: AbortSignal.timeout(10_000),
-      });
-    } catch { throw new EngineError('Could not reach ElevenLabs. Check your internet connection.', 'offline'); }
+    const res = await reach('ElevenLabs', 'https://api.elevenlabs.io/v1/single-use-token/realtime_scribe', {
+      method: 'POST', headers: { 'xi-api-key': key }, signal: AbortSignal.timeout(10_000),
+    });
     if (res.status === 401) throw new EngineError('ElevenLabs did not accept your API key.', 'bad_key', 401);
     if (!res.ok) throw new EngineError('ElevenLabs: ' + res.status + ' ' + (await res.text()).slice(0, 160), 'live_failed', res.status);
     const j = await res.json().catch(() => ({}));
@@ -573,8 +588,8 @@ async function searchOne(provider, key, q) {
     else if (provider === 'tavily') res = await post(searchBase('tavily', 'https://api.tavily.com') + '/search', { Authorization: 'Bearer ' + key }, { query: q, search_depth: 'basic', max_results: 5, include_answer: false, include_raw_content: false, include_published_date: true });
     else if (provider === 'firecrawl') res = await post(searchBase('firecrawl', 'https://api.firecrawl.dev') + '/v2/search', { Authorization: 'Bearer ' + key }, { query: q, limit: 5, sources: [{ type: 'web' }], highlights: true, timeout: 8000 });
     else res = await fetch(searchBase('ddg', 'https://api.duckduckgo.com') + '/?' + new URLSearchParams({ q, format: 'json', no_html: '1', skip_disambig: '1', no_redirect: '1', t: 'cocoon-notes' }), { signal: timeout });
-  } catch {
-    throw new EngineError('Could not reach ' + SEARCH_NAME[provider] + '.', 'offline');
+  } catch (e) {
+    throw new EngineError(netMessage(e, SEARCH_NAME[provider]), 'offline');
   }
   if (res.status === 401 || res.status === 403) throw new EngineError(SEARCH_NAME[provider] + ' did not accept your key. Check it in Settings › Your own API keys.', 'bad_key', res.status);
   if (res.status === 402 || res.status === 429) throw new EngineError(SEARCH_NAME[provider] + ' says the key is out of credits or busy. Try again in a minute, or check your plan.', 'quota', res.status);
@@ -683,7 +698,7 @@ export async function research({ question, context, lang, also }) {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, ...OR_HEADERS },
           body: JSON.stringify({ model: s.openrouterModel, max_tokens: 2048, plugins: [{ id: 'web', max_results: 5 }], messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
           signal: AbortSignal.timeout(90_000),
-        }).catch(() => { throw new EngineError('Could not reach OpenRouter.', 'offline'); });
+        }).catch((e) => { throw new EngineError(netMessage(e, 'OpenRouter'), 'offline'); });
         if (!res.ok) throw new EngineError('OpenRouter: ' + res.status + ' ' + (await res.text()).slice(0, 160), 'research_failed', res.status);
         const m = ((await res.json()).choices || [])[0]?.message || {};
         return done(String(m.content || '').replace(/<think>[\s\S]*?<\/think>/g, ''), (m.annotations || []).map((a) => a.url_citation || a));
@@ -723,6 +738,8 @@ async function claudeResearch(model, system, text, done) {
       messages.push({ role: 'assistant', content: msg.content });
     }
   } catch (e) {
+    /* The library's connection error is a kind of APIError: ask first. */
+    if (e instanceof Anthropic.APIConnectionError || isNetError(e)) throw new EngineError(netMessage(e, 'Claude'), 'offline');
     if (e instanceof Anthropic.AuthenticationError) throw new EngineError('Claude did not accept your API key.', 'bad_key', 401);
     if (e instanceof Anthropic.RateLimitError) throw new EngineError('Claude is rate-limiting this key. Try again in a minute.', 'rate_limited', 429);
     if (e instanceof Anthropic.APIError) throw new EngineError('Claude: ' + e.status + ' ' + e.message, 'claude_failed', e.status);
@@ -738,15 +755,13 @@ async function claudeResearch(model, system, text, done) {
 
 /* OpenAI's Responses API, which OpenRouter also speaks, with a search tool. */
 async function responsesResearch(base, key, model, system, text, tools, headers, done) {
-  let res;
-  try {
-    res = await fetch(base + '/responses', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, ...headers },
-      body: JSON.stringify({ model, instructions: system, input: text, tools, max_output_tokens: 4000 }),
-      signal: AbortSignal.timeout(90_000),
-    });
-  } catch { throw new EngineError('Could not reach ' + base + '.', 'offline'); }
+  const where = serviceOf(base);
+  const res = await reach(where.name, base + '/responses', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, ...headers },
+    body: JSON.stringify({ model, instructions: system, input: text, tools, max_output_tokens: 4000 }),
+    signal: AbortSignal.timeout(90_000),
+  }, where);
   if (res.status === 404 || res.status === 405) throw new EngineError('No search route here.', 'no_responses', res.status);
   if (res.status === 401) throw new EngineError('The API key was not accepted.', 'bad_key', 401);
   if (!res.ok) throw new EngineError(model + ': ' + res.status + ' ' + (await res.text()).slice(0, 200), 'research_failed', res.status);
@@ -894,6 +909,12 @@ export async function testKey(name) {
     }
     return { ok: true, message: 'Works ✓' };
   } catch (e) {
+    if (!(e instanceof EngineError) && (e instanceof Anthropic.APIConnectionError || isNetError(e))) {
+      const s = getSettings();
+      const where = name === 'custom' ? serviceOf(s.customBase) : name === 'local' ? serviceOf(s.localBase) : { name: KEY_NAMES[name] || SEARCH_NAME[name] || name };
+      return { ok: false, message: netMessage(e, where.name, where) };
+    }
     return { ok: false, message: String(e.message || e).slice(0, 200) };
   }
 }
+const KEY_NAMES = { anthropic: 'Claude', gemini: 'Gemini', openai: 'OpenAI', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter', roar: 'Roar AI' };

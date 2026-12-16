@@ -8,6 +8,7 @@
  * topics. A webhook sends the same meeting as JSON to Zapier, Make, n8n or
  * a server of the user's own.
  */
+import { netMessage, hostName, isLocal } from './neterr.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -181,7 +182,10 @@ async function toDest(d, m, ins) {
     };
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
     try {
-      const r = await fetch(d.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'CocoonNotes' }, body: JSON.stringify(body), signal: ctl.signal });
+      let r;
+      try { r = await fetch(d.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'CocoonNotes' }, body: JSON.stringify(body), signal: ctl.signal }); } catch (e) {
+        throw new Error(netMessage(e, 'the webhook (' + hostName(d.url) + ')', { typed: true, local: isLocal(d.url) }));
+      }
       if (!r.ok) throw new Error('The webhook answered ' + r.status);
     } finally { clearTimeout(t); }
     return;

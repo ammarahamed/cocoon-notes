@@ -8,6 +8,8 @@
  *
  * Only huggingface.co is ever asked, only for public, ungated repos; nothing
  * about the user or their meetings is sent. */
+import { netMessage } from './neterr.js';
+
 const HF = 'https://huggingface.co';
 const UA = 'CocoonNotes';
 const ID = /^[A-Za-z0-9][\w.-]{0,95}\/[A-Za-z0-9][\w.-]{0,95}$/;
@@ -56,8 +58,8 @@ async function get(path, { timeout = 15_000, text = false } = {}) {
   let r;
   try {
     r = await fetch(HF + path, { headers: { Accept: text ? '*/*' : 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(timeout) });
-  } catch {
-    throw new HfError('Couldn’t reach Hugging Face. Check your internet connection.');
+  } catch (e) {
+    throw new HfError(netMessage(e, 'Hugging Face'));
   }
   if (r.status === 401 || r.status === 403 || r.status === 404) return { missing: true, status: r.status };
   if (!r.ok) throw new HfError('Hugging Face answered ' + r.status + '. Try again in a minute.');

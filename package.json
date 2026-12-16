@@ -19,7 +19,8 @@
     "dist:win": "electron-builder --win --publish never",
     "test:speakers": "node scripts/test-speakers.mjs",
     "test:calendar": "node scripts/test-calendar.mjs",
-    "test:consent": "node scripts/test-consent.mjs"
+    "test:consent": "node scripts/test-consent.mjs",
+    "test:neterr": "node scripts/test-neterr.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",

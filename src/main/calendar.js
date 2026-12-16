@@ -9,6 +9,7 @@
  * What the windows get: what's coming up (titles, times, who's invited), and
  * for each calendar its name, its host and whether it synced.
  */
+import { netMessage } from './neterr.js';
 import { app, safeStorage, Notification, powerMonitor } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,7 +75,7 @@ async function fetchIcs(url) {
     try {
       res = await fetch(url, { signal: ctl.signal, redirect: 'follow', headers: { accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5', 'user-agent': 'CocoonNotes/' + app.getVersion() } });
     } catch (e) {
-      throw new CalError(e.name === 'AbortError' ? 'The calendar took too long to answer. It will try again shortly.' : 'Couldn’t reach the calendar. Check the internet connection.');
+      throw new CalError(e.name === 'AbortError' ? 'The calendar took too long to answer. It will try again shortly.' : netMessage(e, 'your calendar'));
     }
     if (res.url && !cleanLink(res.url)) throw new CalError('The calendar link sent us somewhere that isn’t secure, so it wasn’t read.');
     if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410) {

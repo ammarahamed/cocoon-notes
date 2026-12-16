@@ -4,6 +4,7 @@
  * version number. A newer version is offered with a Download button that
  * opens mycocoon.life/notes-app in the browser, where the installer is
  * signed for your computer; nothing is downloaded or installed by itself. */
+import { netMessage, isNetError } from './neterr.js';
 import { app } from 'electron';
 import { getSettings, setSettings } from './store.js';
 
@@ -38,8 +39,8 @@ export async function check() {
     if (!res.ok || !d.ok || !/^\d+\.\d+\.\d+$/.test(latest)) throw new Error('bad answer');
     last = { ok: true, current, latest, newer: isNewer(latest, current), page: PAGE, at: Date.now() };
     setSettings({ updateCheckedAt: new Date().toISOString(), updateLatest: latest });
-  } catch {
-    last = { ok: false, current, message: 'Couldn’t reach mycocoon.life to check. Check your internet connection and try again.', at: Date.now() };
+  } catch (e) {
+    last = { ok: false, current, message: isNetError(e) ? 'Couldn’t check for updates. ' + netMessage(e, 'mycocoon.life') : 'Couldn’t reach mycocoon.life to check. Check your internet connection and try again.', at: Date.now() };
   }
   return last;
 }
