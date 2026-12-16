@@ -61,11 +61,11 @@ const HEAR = {
 };
 const WRITE = {
   cocoon: { name: 'Cocoon Cloud', blurb: 'By request: ask in Settings and we email you a code.', key: 'cocoonCode' },
+  roar: { name: 'Roar AI (your key)', blurb: 'Cocoon partner. One key for 200+ models: Claude, GPT, Gemini, DeepSeek and more, with servers in Colombo. You pay Roar AI.', key: 'roar' },
   claude: { name: 'Claude (your key)', blurb: 'The newest Claude Opus by default, or Fable, Sonnet or Haiku. The most careful notes and the best at following your template.', key: 'anthropic' },
+  openrouter: { name: 'OpenRouter (your key)', blurb: 'One key for hundreds of models: Claude, Gemini, GPT, Llama, Mistral and more. You pay OpenRouter.', key: 'openrouter' },
   gemini: { name: 'Gemini (your key)', blurb: 'The newest Gemini by default, and it moves up when Google releases a new one. Strong on Sinhala and Tamil notes.', key: 'gemini' },
   openai: { name: 'ChatGPT models (your OpenAI key)', blurb: 'GPT-6.2 Sol by default, GPT-6.3 Astra for the hardest meetings, or the newest GPT as it comes out.', key: 'openai' },
-  openrouter: { name: 'OpenRouter (your key)', blurb: 'One key for hundreds of models: Claude, Gemini, GPT, Llama, Mistral and more. You pay OpenRouter.', key: 'openrouter' },
-  roar: { name: 'Roar AI (your key)', blurb: 'Cocoon partner. One key for 200+ models: Claude, GPT, Gemini, DeepSeek and more, with servers in Colombo. You pay Roar AI.', key: 'roar' },
   custom: { name: 'Any OpenAI-compatible service', blurb: 'Together, Groq, Mistral, Azure, your company’s own server… a web address, a model and a key.', key: 'custom' },
   local: { name: 'On this computer (Ollama or LM Studio)', blurb: 'Private and offline. Needs a recent Mac or a PC with a good graphics card.', key: null },
 };
@@ -347,7 +347,7 @@ function welcome() {
     h('h2', 'Welcome to Cocoon Notes'),
     h('p', 'AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. In 35 languages, including Sinhala, Tamil, Singlish and Tanglish, even mixed mid-sentence.'),
     h('div.steps',
-      h('div.step', h('b', '1 · CHOOSE YOUR MODELS'), 'Fully on this computer, your own Claude, Gemini, OpenAI, OpenRouter or Roar AI key, or Cocoon Cloud by request.', h('button.btn.green.sm', { onclick: () => go('models') }, 'Set up models')),
+      h('div.step', h('b', '1 · CHOOSE YOUR MODELS'), 'Cocoon Cloud by request, your own Roar AI, Claude, OpenRouter, Gemini or OpenAI key, or fully on this computer.', h('button.btn.green.sm', { onclick: () => go('models') }, 'Set up models')),
       h('div.step', h('b', '2 · ALLOW ACCESS'), 'The microphone, and on a Mac the screen and system audio permission, so it can hear the call.', h('button.btn.sm', { onclick: () => go('settings', { focus: 'perms' }) }, 'Check permissions')),
       h('div.step', h('b', '3 · TRY DICTATION'), h('span', 'Hold ', h('kbd.talk-key', keyLabel()), ' and talk in any app. Let go and the words appear.'),
         h('div.row', { style: 'gap:8px' }, h('button.btn.sm', { onclick: () => go('dictation') }, 'Dictation'), pressKeyBtn(() => document.querySelectorAll('.talk-key').forEach((k) => { k.textContent = keyLabel(); }), 'Change key')))));
@@ -1191,12 +1191,12 @@ async function settingsView(arg) {
   /* Keys */
   const keys = h('div.card#keys', h('div.eyebrow', 'Your own API keys'), h('p.hint', { style: 'margin:6px 0 8px' }, 'Bring your own key and use any model without Cocoon’s daily limits. You pay the provider directly. For a Gemini key, turn on billing in Google AI Studio: on the free tier Google may use what you send to improve its models.'));
   const KEYDEF = [
+    ['roar', 'Roar AI (Cocoon partner, 200+ models)', 'https://cloud.roar-ai.com/console/signup'],
     ['anthropic', 'Claude (Anthropic)', 'https://platform.claude.com/settings/keys'],
+    ['openrouter', 'OpenRouter (hundreds of models)', 'https://openrouter.ai/settings/keys'],
     ['gemini', 'Gemini (Google)', 'https://aistudio.google.com/api-keys'],
     ['openai', 'OpenAI', 'https://platform.openai.com/api-keys'],
     ['elevenlabs', 'ElevenLabs', 'https://elevenlabs.io/app/settings/api-keys'],
-    ['openrouter', 'OpenRouter (hundreds of models)', 'https://openrouter.ai/settings/keys'],
-    ['roar', 'Roar AI (Cocoon partner, 200+ models)', 'https://cloud.roar-ai.com/console/signup'],
     ['exa', 'Exa (web search for Live insights)', 'https://dashboard.exa.ai/api-keys'],
     ['tavily', 'Tavily (web search for Live insights)', 'https://app.tavily.com/home'],
     ['firecrawl', 'Firecrawl (web search for Live insights)', 'https://www.firecrawl.dev/app/api-keys'],
