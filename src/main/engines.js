@@ -375,7 +375,7 @@ export async function hear({ wav, lang, script, prev, purpose, smart, sourceText
         prev: (prev || '').slice(-300), purpose, smart: !!smart, sourceText: sourceText || '',
         engine: s.geminiHear === 'gemini-transcribe-1' ? 'transcribe-1' : undefined,
       });
-      return { text: r.smart ? String(r.text || '').trim() : P.cleanHeard(r.text), engine: r.engine || 'cocoon', model: r.model, smart: !!r.smart };
+      return { text: r.smart ? String(r.text || '').trim() : P.cleanHeard(r.text), engine: r.engine || 'cocoon', model: r.model, smart: !!r.smart, note: r.note ? String(r.note).slice(0, 80) : undefined };
     }
     case 'gemini': {
       const one = s.geminiHear === 'gemini-transcribe-1' || (s.geminiHear === 'auto' && (lang === 'en' || smart || sourceText));

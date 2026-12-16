@@ -16,7 +16,12 @@
  * MOCK_LIVE_REFUSE=quota makes every token request fail that way;
  * MOCK_LIVE_DROP=<seconds> closes each connection after that much audio;
  * MOCK_LIVE_MUTE=1 takes the audio and never answers; MOCK_LIVE_MUTE_AFTER=<s>
- * stops answering after that much audio. */
+ * stops answering after that much audio. MOCK_LIVE_HINDI=1 answers in
+ * Hindi letters (language hin), as the real model sometimes does for
+ * Sinhala, and the careful pass answers in Sinhala; MOCK_REFINE_FAIL_FIRST=<n>
+ * makes the first n careful passes fail the way Cocoon Cloud does when Gemini
+ * is busy (engine none); MOCK_LIVE_REFUSE_LANGS=1 refuses a connection that
+ * lists secondary_languages. */
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -25,6 +30,9 @@ const REFUSE = process.env.MOCK_LIVE_REFUSE || '';
 const DROP = Number(process.env.MOCK_LIVE_DROP || 0);
 const MUTE = process.env.MOCK_LIVE_MUTE === '1';   // take audio, never answer
 const MUTE_AFTER = Number(process.env.MOCK_LIVE_MUTE_AFTER || 0);   // …after this much audio
+const HINDI = process.env.MOCK_LIVE_HINDI === '1';
+const REFINE_FAIL_FIRST = Number(process.env.MOCK_REFINE_FAIL_FIRST || 0);
+const REFUSE_LANGS = process.env.MOCK_LIVE_REFUSE_LANGS === '1';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 let tokens = 0, connections = 0;
 const stats = { tokens: 0, refines: 0, clips: 0, commits: 0, connections: [], cues: 0, research: 0, asks: 0, lastCue: null, lastAsk: null, web: [], lastResearch: null };
@@ -61,7 +69,11 @@ const server = http.createServer((req, res) => {
         return send(200, { ok: true, token: 'tok-' + (++tokens), model: 'scribe_v3_live' });
       case 'transcribe': {
         const secs = Math.round(((Buffer.from(String(b.audio || ''), 'base64').length - 44) / 32000) * 10) / 10;
-        if (b.purpose === 'refine') { stats.refines++; return send(200, { ok: true, text: 'Refined (' + secs + ' s).', engine: 'gemini', model: 'mock' }); }
+        if (b.purpose === 'refine') {
+          stats.refines++;
+          if (stats.refines <= REFINE_FAIL_FIRST) return send(200, { ok: true, text: '', engine: 'none', note: 'Gemini 503: busy' });
+          return send(200, { ok: true, text: HINDI ? 'හරි, තේරෙනවා (' + secs + ' s).' : 'Refined (' + secs + ' s).', engine: 'gemini', model: 'mock' });
+        }
         stats.clips++;
         /* A clip heard in another language says which, so a test can tell. */
         return send(200, { ok: true, text: 'Clip of ' + secs + ' s' + (b.lang && b.lang !== 'en' ? ' in ' + b.lang : '') + '.', engine: 'gemini', model: 'mock' });
@@ -106,12 +118,13 @@ server.on('upgrade', (req, socket) => {
   const id = ++connections;
   let sec = 0;
   const q = Object.fromEntries(url.searchParams);
-  const info = { id, token: q.token, model_id: q.model_id, language_code: q.language_code || '', multilang_mode: q.multilang_mode || '', audio: 0, stretches: 0 };
+  const info = { id, token: q.token, model_id: q.model_id, language_code: q.language_code || '', multilang_mode: q.multilang_mode || '', secondary: url.searchParams.getAll('secondary_languages'), audio: 0, stretches: 0 };
   stats.connections.push(info);
   log('ws open', id, JSON.stringify({ ...q, token: q.token ? 'given' : 'MISSING' }));
   const say = (o) => { if (!socket.destroyed && !((MUTE || (MUTE_AFTER && sec >= MUTE_AFTER)) && o.message_type !== 'session_started')) socket.write(frame(1, JSON.stringify(o))); };
   const close = (code) => { if (!socket.destroyed) { const p = Buffer.alloc(2); p.writeUInt16BE(code); socket.write(frame(8, p)); socket.end(); } };
   if (!q.token || !q.token.startsWith('tok-')) { say({ message_type: 'auth_error', error: 'bad token' }); close(1008); return; }
+  if (REFUSE_LANGS && info.secondary.length) { info.refused = true; say({ message_type: 'invalid_request', error: 'secondary_languages is not allowed here' }); close(1008); return; }
   say({ message_type: 'session_started', session_id: 'mock-' + id, config: { model_id: q.model_id } });
 
   let quiet = 0, seg = null, n = 0;
@@ -125,7 +138,7 @@ server.on('upgrade', (req, socket) => {
     });
     const text = seg.words.map((w) => w.text).join(' ');
     say({ message_type: 'committed_transcript', text });
-    setTimeout(() => say({ message_type: 'committed_transcript_with_timestamps', text, language_code: 'en', words }), 30);
+    setTimeout(() => say({ message_type: 'committed_transcript_with_timestamps', text, language_code: HINDI ? 'hin' : 'en', words }), 30);
     info.stretches++;
     seg = null;
   };
@@ -140,7 +153,7 @@ server.on('upgrade', (req, socket) => {
         quiet = 0;
         if (!seg) { seg = { n: ++n, words: [], next: sec }; log('speech', id, 'stretch', seg.n, 'at audio', sec.toFixed(2) + 's', 'wall', Date.now()); }
         while (seg.next <= sec + secs) {
-          seg.words.push({ text: 'c' + id + 's' + seg.n + 'w' + (seg.words.length + 1), start: seg.next, end: seg.next + 0.35 });
+          seg.words.push({ text: HINDI ? ['हिंदी', 'नहीं', 'धन्यवाद', 'कौन'][seg.words.length % 4] : 'c' + id + 's' + seg.n + 'w' + (seg.words.length + 1), start: seg.next, end: seg.next + 0.35 });
           seg.next += 0.4;
         }
         say({ message_type: 'partial_transcript', text: seg.words.map((w) => w.text).join(' ') });

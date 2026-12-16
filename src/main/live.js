@@ -11,6 +11,7 @@
  *
  * Deliberately thin. The panel (src/renderer/live.js) decides when to
  * connect, what to send again after a drop, and where lines go. */
+import { query } from './live-query.js';
 import { liveToken } from './engines.js';
 
 const ENDPOINT = (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_LIVE_WS)
@@ -25,26 +26,14 @@ let nextId = 0;
    off mid-thought. The Sri Lankan mix and "any language" follow switches
    between languages mid-sentence; a named language is a hint. `plain`
    drops both, for a model that refuses them. */
-function query(token, model, lang, plain) {
-  const q = new URLSearchParams({
-    model_id: model, token, audio_format: 'pcm_16000', commit_strategy: 'vad',
-    vad_silence_threshold_secs: '0.6', include_timestamps: 'true',
-  });
-  if (!plain) {
-    if (!lang || lang === 'mix' || lang === 'any') q.set('multilang_mode', 'true');
-    else if (/^[a-z]{2,3}$/.test(lang)) q.set('language_code', lang);
-  }
-  return q.toString();
-}
-
-export async function open(sender, { lang, plain }) {
+export async function open(sender, { lang, plain, loose }) {
   let t;
   try { t = await liveToken(); } catch (e) { return { ok: false, error: e.code || 'live_failed', message: e.message }; }
   const id = ++nextId;
   const c = { id, sender, open: false, closed: false, queue: [] };
   const emit = (ev) => { if (!sender.isDestroyed()) sender.send('live:event', { id, ...ev }); };
   let ws;
-  try { ws = new WebSocket(ENDPOINT + '?' + query(t.token, t.model, lang, !!plain)); } catch (e) {
+  try { ws = new WebSocket(ENDPOINT + '?' + query(t.token, t.model, lang, !!plain, !!loose)); } catch (e) {
     return { ok: false, error: 'live_failed', message: String(e.message || e) };
   }
   c.ws = ws;

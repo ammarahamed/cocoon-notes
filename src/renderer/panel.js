@@ -25,6 +25,7 @@ import { Room, parsePeople, uniquePeople, NEW, SURE } from './speakers.js';
 import { followLook, brandEl } from './look.js';
 import { consentText } from '../shared/consent.js';
 import { createConsent } from './panel-consent.js';
+import { offScript, offLanguage } from '../shared/script-check.js';
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
@@ -270,6 +271,8 @@ async function liveFinal(who, seg) {
   if (!text || NOISE.test(text)) return;
   const seconds = seg.pcm.length / RATE;
   const line = addLine({ who, t: seg.t0, text });
+  const lang = $('lang').value;
+  if (wantRefine() && (offScript(text, lang) || offLanguage(seg.language, lang))) markMisheard(line, true);
   line.voice = useVoice(who) && t && t.lastVoice && room.get(t.lastVoice) ? t.lastVoice : standIn(who);
   line.prevText = t ? t.prev : '';
   if (t) t.prev = text.slice(-300);
@@ -302,6 +305,7 @@ async function liveFinal(who, seg) {
       } else {
         const more = addLine({ who, t: seg.t0 + p.from, text: texts[i] });
         more.voice = p.voice; more.part = p; more.prevText = line.prevText;
+        if (line.misheard && offScript(texts[i], $('lang').value)) markMisheard(more, true);
         all.push(more);
       }
     });
@@ -342,15 +346,26 @@ function splitWords(text, seg, parts) {
 
 /* Sinhala and the Sri Lankan mix: the live model is quick but rougher
    there, so each live line is heard again more carefully (Gemini, through
-   Cocoon Cloud) and its text replaced a few seconds later. */
-const REFINE_LANGS = new Set(['si', 'mix']);
+   Cocoon Cloud) and its text replaced a few seconds later. Short lines too:
+   "ow", "hari" and an English word written in Tamil letters are the ones
+   it gets wrong most. A line in the wrong script goes first. */
+const REFINE_LANGS = new Set(['si', 'ta', 'mix']);
+const REFINE_MIN = 0.5, MISHEARD_MIN = 0.25;   // seconds of sound
 const wantRefine = () => !refineOff && settings.hear === 'cocoon' && REFINE_LANGS.has($('lang').value);
 function refineLater(line, pcm) {
-  if (pcm.length < RATE * 1.2) return;
+  if (pcm.length < RATE * (line.misheard ? MISHEARD_MIN : REFINE_MIN)) { if (line.misheard) markMisheard(line, false); return; }
   line.refining = true;
-  refineQ.push({ line, pcm });
-  setTimeout(() => { line.refining = false; }, 30_000);
+  if (line.misheard) refineQ.unshift({ line, pcm }); else refineQ.push({ line, pcm });
+  clearTimeout(line.refineCap);
+  line.refineCap = setTimeout(() => { line.refining = false; if (line.misheard) markMisheard(line, false); }, 30_000);
   pumpRefine();
+}
+/* Heard in a script nobody in this meeting writes in: shown faded, with a
+   note, until the careful pass has it. */
+function markMisheard(line, on) {
+  line.misheard = on;
+  line.el.classList.toggle('misheard', on);
+  line.el.title = on ? 'Heard in the wrong language. Hearing it again…' : '';
 }
 function pumpRefine() {
   while (refining < 2 && refineQ.length) {
@@ -361,11 +376,22 @@ function pumpRefine() {
 }
 async function refineOne({ line, pcm }) {
   if (line.gone || refineOff) return;
-  const r = await api.meeting.hear({ wav: wav(pcm), who: line.who, prev: line.prevText || '', lang: $('lang').value, at: line.t, purpose: 'refine' });
-  if (!r || !r.ok) { if (r && ['quota', 'bad_code', 'not_approved'].includes(r.error)) refineOff = true; return; }
-  if (r.engine !== 'gemini') { if (r.engine === 'none') refineOff = true; return; }
+  const lang = $('lang').value;
+  const r = await api.meeting.hear({ wav: wav(pcm), who: line.who, prev: line.prevText || '', lang, at: line.t, purpose: 'refine' });
+  /* Stop for the rest of the meeting only when it can't work today (used
+     up, no access, no key). One failed try is just one: a misheard line
+     gets a second go. */
+  const stop = r && (['quota', 'bad_code', 'not_approved'].includes(r.error) || (r.engine === 'none' && /daily ceiling|no key/.test(r.note || '')));
+  if (stop) { refineOff = true; markMisheard(line, false); return; }
+  if (!r || !r.ok || r.engine !== 'gemini') {
+    if (line.misheard && !line.retried && !line.gone) { line.retried = true; setTimeout(() => refineLater(line, pcm), 2000); }
+    else markMisheard(line, false);
+    return;
+  }
   const text = tidyText(r.text);
+  markMisheard(line, false);   // heard again: better or not, it's settled
   if (!text || NOISE.test(text) || line.gone || line.committed || line.langSet) return;
+  if (offScript(text, lang)) return;   // no better: keep what live words had
   line.text = text;
   line.el.querySelector('.txt').textContent = text;
   const v = room.get(line.voice);
@@ -454,6 +480,7 @@ async function rehear(line, lang) {
   else if (text && !NOISE.test(text)) {
     line.text = text;
     line.el.querySelector('.txt').textContent = text;
+    if (line.misheard) markMisheard(line, false);
     line.rough = r.engine === 'whisper' && lang !== 'en';
     line.el.classList.toggle('rough', line.rough);
     const v = room.get(line.voice);
@@ -561,7 +588,8 @@ function settleNow(line) {
 
 /* Without headphones the microphone also hears the call. When a "Me" line
    repeats a "Them" line from the same moment, it's the speakers: drop it. */
-const words = (s) => new Set(String(s).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 1));
+/* Vowel signs (\p{M}) stay: without them Sinhala and Tamil words fall apart. */
+const words = (s) => new Set(String(s).toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 1));
 function similar(a, b) {
   const A = words(a), B = words(b);
   if (A.size < 3 || B.size < 3) return false;

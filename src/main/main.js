@@ -720,7 +720,7 @@ ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at, names, purp
   if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_SCRIPT) return (await import('../../scripts/script-hear.mjs')).hear(process.env.COCOON_NOTES_SCRIPT, wav, at);
   try {
     const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: purpose === 'refine' ? 'refine' : 'meeting', names });
-    return { ok: true, text: r.text, engine: r.engine, model: r.model };
+    return { ok: true, text: r.text, engine: r.engine, model: r.model, note: r.note };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
 });
 
@@ -728,13 +728,13 @@ ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at, names, purp
    as people speak. */
 const liveSenders = new WeakSet();
 ipcMain.handle('live:available', () => engines.liveAvailable() && getSettings().liveWords !== false);
-ipcMain.handle('live:open', (e, { lang, plain } = {}) => {
+ipcMain.handle('live:open', (e, { lang, plain, loose } = {}) => {
   if (!liveSenders.has(e.sender)) {
     liveSenders.add(e.sender);
     e.sender.on('destroyed', () => live.closeFor(e.sender));
     e.sender.on('did-start-navigation', (_ev, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) live.closeFor(e.sender); });
   }
-  return live.open(e.sender, { lang, plain });
+  return live.open(e.sender, { lang, plain, loose });
 });
 ipcMain.on('live:audio', (_, m) => live.audio(m || {}));
 ipcMain.handle('live:commit', (_, m) => live.commit(m || {}));

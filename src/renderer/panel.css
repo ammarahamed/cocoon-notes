@@ -85,6 +85,9 @@ body { overflow: hidden; background: transparent; }
 .line .txt { font-size: 14px; line-height: 1.5; margin-top: 1px; color: var(--ink); overflow-wrap: anywhere; }
 .line .live-tag, .line .ident { display: none; }
 .line.pending .txt { color: var(--mute-2); font-style: italic; }
+/* Heard in the wrong script (Hindi for Sinhala): faded until heard again. */
+.line.misheard .txt { color: var(--mute-2); font-style: italic; }
+.line.misheard .txt::after { content: ' · hearing again'; font-size: 11px; font-style: normal; color: var(--mute-2); }
 /* live words: what is being said right now, still changing */
 .line.live { background: var(--green-soft); border: 1px solid var(--green-line); border-radius: 14px; padding: 10px 12px; margin: 4px 0; }
 .line.live .av { font-size: 0; background: var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2315b850' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M2 8h1M5 5v6M8 2v12M11 5v6M14 8h0'/%3E%3C/svg%3E") no-repeat center; border: 1px solid var(--green-line); }

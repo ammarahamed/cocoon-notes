@@ -44,7 +44,7 @@ export class LiveStream {
     this.done = 0;            // audio before this time is final
     this.conn = null;         // the connection audio goes to now
     this.opening = false; this.wantOpen = false; this.ended = true;
-    this.failed = false; this.failures = 0; this.retryAt = 0; this.plain = false; this.drops = 0;
+    this.failed = false; this.failures = 0; this.retryAt = 0; this.plain = false; this.loose = false; this.drops = 0;
     this.vad = new Voice();
     this.lastSpeech = -1e9; this.lastStir = -1e9;
     this.finals = 0; this.lastError = '';
@@ -89,7 +89,7 @@ export class LiveStream {
   async connect() {
     this.opening = true;
     this.wantOpen = false;
-    const r = await api.live.open({ lang: this.lang, plain: this.plain }).catch((e) => ({ ok: false, message: String(e.message || e) }));
+    const r = await api.live.open({ lang: this.lang, plain: this.plain, loose: this.loose }).catch((e) => ({ ok: false, message: String(e.message || e) }));
     this.opening = false;
     if (!r.ok) { this.openFailed(r.error || 'live_failed', r.message); return; }
     if (this.ended || this.failed) { api.live.close({ id: r.id }); return; }
@@ -163,7 +163,10 @@ export class LiveStream {
         if (this.failed || this.ended) break;
         /* An unexpected end. One that never started is a failed open; a
            refused language option is dropped and tried again. */
-        if (c.error === 'invalid_request' && !this.plain) { this.plain = true; this.wantOpen = true; break; }
+        if (c.error === 'invalid_request' && !this.plain) {
+          if (this.lang === 'mix' && !this.loose) this.loose = true; else this.plain = true;
+          this.wantOpen = true; break;
+        }
         if (!c.started) { this.openFailed(c.error || 'live_failed', ev.reason); break; }
         if (STOPPERS.has(c.error)) { this.fail(this.lastError); break; }
         this.onPartial('', 0);
@@ -220,7 +223,7 @@ export class LiveStream {
     if (!text) return;
     this.finals++;
     const from = Math.max(0, t0 - 0.15);
-    this.onFinal({ text, words, t0: from, t1, pcm: this.slice(from, t1 + 0.2) });
+    this.onFinal({ text, words, t0: from, t1, pcm: this.slice(from, t1 + 0.2), language: String(ev.language || '') });
   }
 
   /* The span of sound between two times, by our own detector. */
@@ -266,7 +269,7 @@ export class LiveStream {
   /* A new meeting language: the next connection uses it. */
   setLang(lang) {
     if (lang === this.lang) return;
-    this.lang = lang; this.plain = false;
+    this.lang = lang; this.plain = false; this.loose = false;
     if (this.conn && !this.ended) this.finish({ idle: true }).then(() => { if (!this.ended && !this.failed) this.wantOpen = true; });
   }
 
