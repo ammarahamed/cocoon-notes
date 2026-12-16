@@ -637,3 +637,6 @@ input.find-input:focus, input.people-search:focus { border-color: var(--ink) !im
 input.cal-me { max-width: 280px; }
 .ch-taking { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--green-ink); padding: 0 4px; }
 .ch-taking i { width: 7px; height: 7px; border-radius: 50%; background: var(--red, #e5484d); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red, #e5484d) 22%, transparent); }
+.privacy-card p { font-size: 13.5px; line-height: 1.6; }
+.privacy-card p + p { margin-top: 8px; }
+.privacy-card p.hint { font-size: 12.5px; }

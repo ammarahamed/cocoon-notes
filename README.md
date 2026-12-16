@@ -270,6 +270,7 @@ build/          App and tray icons
 - Adding a model from Hugging Face asks huggingface.co about that model (its name and files) and nothing else: no meeting, key or account goes with it.
 - Long recordings are listened to on the device, so importing a two-hour file needs a few GB of free memory.
 - Tell people when you're taking notes. The panel has a one-click consent message you can paste into the meeting chat.
+- The full privacy policy, including what Cocoon Cloud keeps: [mycocoon.life/privacy#notes](https://mycocoon.life/privacy#notes).
 
 ## Licence
 

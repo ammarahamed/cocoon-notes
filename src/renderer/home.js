@@ -1107,6 +1107,7 @@ async function settingsView(arg) {
       h('div.grid2', h('label.field', h('span', 'Name'), name), h('label.field', h('span', 'Email'), email)),
       h('div.grid2', h('label.field', h('span', 'Organisation'), org), h('label.field', h('span', 'Use'), reason)),
       h('div.row', ask),
+      h('p.hint', { style: 'margin-top:8px' }, 'Cocoon keeps these details to decide on your request and to email you about it. ', h('a', { href: 'https://mycocoon.life/privacy#notes', target: '_blank' }, 'Privacy policy')),
       h('div.eyebrow', { style: 'margin-top:16px' }, 'Approved? Enter your code'),
       h('div.grid2', h('label.field', h('span', 'Email'), cEmail), h('label.field', h('span', 'Code'), code)),
       h('div.row', { style: 'gap:10px' },
@@ -1341,8 +1342,12 @@ async function settingsView(arg) {
       h('div.row', { style: 'gap:8px' }, upRow, h('button.btn.ghost.sm', { onclick: async (e) => { e.target.disabled = true; upMsg.textContent = 'Checking…'; showUp(await api.updates.check()); e.target.disabled = false; } }, 'Check now')))));
   api.updates.status().then((r) => { if (r) showUp(r); else upMsg.textContent = S.updateCheckedAt ? 'Last checked ' + new Date(S.updateCheckedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Not checked yet.'; });
 
-  page.append(h('h2.section', 'Privacy'), h('div.card', h('p', { style: 'font-size:13.5px;line-height:1.6' },
-    'No bot joins your meetings. Audio is sent in short clips to the hearing model you chose and is not stored by Cocoon; with a local model it never leaves this computer. Transcripts, notes and screenshots are saved only in your meetings folder. Cocoon Cloud keeps no copy of your meetings.')));
+  const POLICY = 'https://mycocoon.life/privacy#notes';
+  page.append(h('h2.section', 'Privacy'), h('div.card.privacy-card',
+    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. The sound of a live meeting isn’t saved, and the app sends Cocoon no analytics.'),
+    h('p', h('b', 'Who hears the audio is your choice. '), 'A model on this computer: nothing leaves it. Your own key: it goes straight to that service. Cocoon Cloud: it passes to our AI providers to be transcribed and written up, and isn’t stored.'),
+    h('p', h('b', 'Cocoon keeps only what Cocoon Cloud needs: '), 'your email, name, access code and how many meetings you start each day. Your keys and calendar link stay encrypted on this computer.'),
+    h('p.hint', 'Tell people when you’re taking notes. ', h('a', { href: POLICY, target: '_blank' }, 'Read the privacy policy'))));
   page.append(h('h2.section', 'About'), h('div.card', h('p', h('b', 'Cocoon Notes ' + S.version), ' · Built by Cocoon in Sri Lanka · Free and open for all · ', h('a', { href: 'https://mycocoon.life/notes-app', target: '_blank' }, 'mycocoon.life/notes-app')),
     h('p.hint', 'Open source under the MIT licence. The Cocoon name and logo are Cocoon’s trademarks.'),
     h('p.hint.credit', 'Built by ', h('a', { href: 'https://ammarahamed.life', target: '_blank' }, 'Ammar Ahamed'))));
