@@ -4,7 +4,7 @@
  * your own Gemini, ElevenLabs or OpenAI key, any OpenAI-compatible speech
  * service, or a Whisper model running on this computer. Writing (notes,
  * dictation clean-up, questions): Cocoon Cloud, your own Claude, Gemini,
- * OpenAI or OpenRouter key, any OpenAI-compatible service, or a local model
+ * OpenAI, OpenRouter or Roar AI key, any OpenAI-compatible service, or a local model
  * through Ollama or LM Studio. The prompts are the same file the website uses
  * (src/shared/_notetaker_prompts.js), so every engine fills a template the
  * same way. */
@@ -209,6 +209,10 @@ export function safeBase(base) {
 }
 const OPENROUTER = 'https://openrouter.ai/api/v1';
 const OR_HEADERS = { 'HTTP-Referer': 'https://mycocoon.life/notes-app', 'X-Title': 'Cocoon Notes', 'X-OpenRouter-Title': 'Cocoon Notes' };
+/* Roar AI, a Cocoon partner: one key for 200+ models, OpenAI-style. It refuses
+   any request that carries an Origin header, so it is only ever called from
+   here, the main process, never from a window. */
+const ROAR = 'https://api.roar-ai.com/v1';
 
 async function chat(base, key, model, system, text, images, maxTokens, mustSee = false, opts = {}) {
   const content = images && images.length
@@ -226,7 +230,7 @@ async function chat(base, key, model, system, text, images, maxTokens, mustSee =
   }
   /* A text-only local model refuses images: try again without them. */
   if (!res.ok && images && images.length && res.status < 500) {
-    if (mustSee) throw new EngineError(model + ' can’t read pictures. In Models, choose one that does (OpenRouter lists it as “reads pictures”).', 'no_vision', res.status);
+    if (mustSee) throw new EngineError(model + ' can’t read pictures. In Models, choose one that does (the list marks it “reads pictures”).', 'no_vision', res.status);
     res = await send(text);
   }
   if (!res.ok) {
@@ -310,6 +314,12 @@ async function write({ system, text, images, maxTokens = 4096, fast = false, mus
       if (!key) throw new EngineError('Add your OpenRouter key in Settings › Your own API keys.', 'no_key');
       if (!s.openrouterModel) throw new EngineError('Choose an OpenRouter model in Models.', 'no_model');
       return chat(OPENROUTER, key, s.openrouterModel, system, text, images, maxTokens, mustSee, { tokenField: 'max_tokens', headers: OR_HEADERS });
+    }
+    case 'roar': {
+      const key = await getKey('roar');
+      if (!key) throw new EngineError('Add your Roar AI key in Settings › Your own API keys.', 'no_key');
+      if (!s.roarModel) throw new EngineError('Choose a Roar AI model in Models.', 'no_model');
+      return chat(ROAR, key, s.roarModel, system, text, images, maxTokens, mustSee, { tokenField: 'max_tokens' });
     }
     case 'custom': {
       if (!s.customModel) throw new EngineError('Add the model name for your service in Models.', 'no_model');
@@ -815,6 +825,31 @@ export async function openrouterModels() {
   return list;
 }
 
+/* Roar AI's model list: it needs the key, and gives each model's price per
+   million tokens and whether it reads pictures. Kept an hour. Speech, image
+   and embedding models are left out: this list is for writing notes. */
+let roarList = null;
+export async function roarModels() {
+  if (roarList && Date.now() - roarList.at < 3600_000) return roarList.list;
+  const key = await getKey('roar');
+  if (!key) throw new EngineError('Add your Roar AI key in Settings first; then pick a model here.', 'no_key');
+  const r = await fetch(ROAR + '/models', { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new EngineError(r.status === 401 ? 'Roar AI did not accept your key.' : 'Couldn’t load Roar AI’s models (' + r.status + ').', 'roar_models', r.status);
+  const data = (await r.json()) || {};
+  const yes = (v) => (v === 'yes' || v === true ? true : v === 'no' || v === false ? false : null);
+  const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  const list = (Array.isArray(data.data) ? data.data : []).filter((m) => m && typeof m.id === 'string')
+    .filter((m) => !/embed|tts|transcri|whisper|moderation|speech|image-gen|dall-e|imagen/i.test(m.id))
+    .filter((m) => !Array.isArray(m.roar_modalities) || !m.roar_modalities.length || m.roar_modalities.some((x) => /text/i.test(String(x))))
+    .map((m) => {
+      const p = m.roar_pricing || {};
+      return { id: m.id.slice(0, 120), name: String(m.name || m.id).slice(0, 120), created: Number(m.created) || 0,
+        images: yes(m.roar_image_input), inPrice: num(p.inputPer1M), outPrice: num(p.outputPer1M), context: m.context_length || null };
+    }).sort((a, b) => b.created - a.created);
+  roarList = { at: Date.now(), list };
+  return list;
+}
+
 /* ── key checks for Settings ── */
 export async function testKey(name) {
   const key = await getKey(name);
@@ -836,6 +871,13 @@ export async function testKey(name) {
       if (!r.ok) throw new Error(r.status === 401 ? 'OpenRouter did not accept that key.' : 'HTTP ' + r.status);
       const d = ((await r.json()) || {}).data || {};
       const left = d.limit_remaining != null ? ' $' + Number(d.limit_remaining).toFixed(2) + ' left on this key.' : '';
+      return { ok: true, message: 'Works ✓' + left };
+    } else if (name === 'roar') {
+      const r = await fetch(ROAR + '/usage', { headers: { Authorization: 'Bearer ' + key } });
+      if (!r.ok) throw new Error(r.status === 401 ? 'Roar AI did not accept that key.' : 'HTTP ' + r.status);
+      roarList = null;
+      const lim = ((await r.json()) || {}).limit || null;
+      const left = lim && lim.remaining_usd != null ? ' $' + Number(lim.remaining_usd).toFixed(2) + ' left on this key' + (lim.period === 'day' ? ' today' : lim.period ? ' this ' + lim.period : '') + '.' : '';
       return { ok: true, message: 'Works ✓' + left };
     } else if (SEARCH_KEYS.includes(name)) {
       /* One small search: the only way these services check a key. */

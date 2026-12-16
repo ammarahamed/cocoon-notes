@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('cocoon', {
   settings: { get: invoke('settings:get'), set: invoke('settings:set'), onChange: on('settings:changed') },
   keys: { status: invoke('keys:status'), set: (name, value) => ipcRenderer.invoke('keys:set', { name, value }), test: invoke('keys:test') },
   openrouter: { models: invoke('openrouter:models') },
+  roar: { models: invoke('roar:models') },
   gemini: { models: invoke('gemini:models') },
   openai: { models: invoke('openai:models') },
   claude: { models: invoke('claude:models') },

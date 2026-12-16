@@ -669,6 +669,7 @@ ipcMain.handle('gemini:models', async () => { try { return await engines.geminiM
 ipcMain.handle('openai:models', async () => { try { return await engines.openaiModels(); } catch (e) { return { ok: false, message: e.message, models: [] }; } });
 ipcMain.handle('claude:models', async () => { try { return await engines.claudeModelList(); } catch (e) { return { ok: false, message: e.message, models: [] }; } });
 ipcMain.handle('openrouter:models', async () => { try { return { ok: true, models: await engines.openrouterModels() }; } catch (e) { return { ok: false, message: e.message }; } });
+ipcMain.handle('roar:models', async () => { try { return { ok: true, models: await engines.roarModels() }; } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('cocoon:signup', async (_, { email }) => {
   setSettings({ cocoonEmail: String(email || '').trim() });
   try { return await engines.cocoon('signup', { email: String(email || '').trim(), source: 'desktop' }); } catch (e) { return { ok: false, error: e.code, message: e.message }; }

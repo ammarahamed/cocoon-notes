@@ -65,8 +65,14 @@ const WRITE = {
   gemini: { name: 'Gemini (your key)', blurb: 'The newest Gemini by default, and it moves up when Google releases a new one. Strong on Sinhala and Tamil notes.', key: 'gemini' },
   openai: { name: 'ChatGPT models (your OpenAI key)', blurb: 'GPT-6.2 Sol by default, GPT-6.3 Astra for the hardest meetings, or the newest GPT as it comes out.', key: 'openai' },
   openrouter: { name: 'OpenRouter (your key)', blurb: 'One key for hundreds of models: Claude, Gemini, GPT, Llama, Mistral and more. You pay OpenRouter.', key: 'openrouter' },
+  roar: { name: 'Roar AI (your key)', blurb: 'Cocoon partner. One key for 200+ models: Claude, GPT, Gemini, DeepSeek and more, with servers in Colombo. You pay Roar AI.', key: 'roar' },
   custom: { name: 'Any OpenAI-compatible service', blurb: 'Together, Groq, Mistral, Azure, your company’s own server… a web address, a model and a key.', key: 'custom' },
   local: { name: 'On this computer (Ollama or LM Studio)', blurb: 'Private and offline. Needs a recent Mac or a PC with a good graphics card.', key: null },
+};
+/* Services with one key for many models, picked from their own live list. */
+const GATEWAY = {
+  openrouter: { id: 'openrouter', who: 'OpenRouter', saveKey: 'openrouterModel', example: 'llama', browse: 'https://openrouter.ai/models', list: () => api.openrouter.models() },
+  roar: { id: 'roar', who: 'Roar AI', saveKey: 'roarModel', example: 'deepseek', browse: 'https://roar-ai.com/models', list: () => api.roar.models() },
 };
 const CLAUDE = { 'claude-fable-5-2': 'Claude Fable 5.2 (most capable, slower, twice the price)', 'claude-opus-5-5': 'Claude Opus 5.5 (best everyday)', 'claude-sonnet-5-5': 'Claude Sonnet 5.5 (fast)', 'claude-haiku-5-5': 'Claude Haiku 5.5 (fastest, cheapest)' };
 const GEM_WRITE = { 'gemini-4-carbon': 'Gemini 4 Carbon (most capable)', 'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen (faster)', 'gemini-3.8-flash': 'Gemini 3.8 Flash (cheapest)' };
@@ -89,6 +95,7 @@ function engineReady(kind, id) {
   if (id === 'local') return kind === 'hear' ? (S.whisperDownloaded || []).includes(S.whisperModel) : true;
   if (id === 'custom') return !!(S.customBase && (kind === 'hear' ? S.customHearModel : S.customModel));
   if (id === 'openrouter') return !!(K.openrouter && S.openrouterModel);
+  if (id === 'roar') return !!(K.roar && S.roarModel);
   return !!K[e.key];
 }
 const CHIP_ICON = {
@@ -101,7 +108,7 @@ function renderChip() {
   const hear = short(HEAR[S.hear] ? HEAR[S.hear].name : S.hear);
   const nw = NEWEST[S.write];
   const chosen = nw && S[nw.saveKey];
-  const write = nw ? (chosen === 'newest' || !chosen ? 'Newest ' + nw.label : pretty(nw.name(chosen))) : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? short(WRITE[S.write].name) : S.write;
+  const write = nw ? (chosen === 'newest' || !chosen ? 'Newest ' + nw.label : pretty(nw.name(chosen))) : S.write === 'openrouter' && S.openrouterModel ? 'OpenRouter · ' + S.openrouterModel.split('/').pop() : S.write === 'roar' && S.roarModel ? 'Roar AI · ' + S.roarModel.split('/').pop() : S.write === 'custom' && S.customModel ? S.customModel : WRITE[S.write] ? short(WRITE[S.write].name) : S.write;
   const chip = document.getElementById('engineChip');
   chip.innerHTML = '';
   const same = S.hear === S.write;
@@ -340,7 +347,7 @@ function welcome() {
     h('h2', 'Welcome to Cocoon Notes'),
     h('p', 'AI meeting notes that sit beside your call instead of joining it, and dictation that types anywhere. In 35 languages, including Sinhala, Tamil, Singlish and Tanglish, even mixed mid-sentence.'),
     h('div.steps',
-      h('div.step', h('b', '1 · CHOOSE YOUR MODELS'), 'Fully on this computer, your own Claude, Gemini, OpenAI or OpenRouter key, or Cocoon Cloud by request.', h('button.btn.green.sm', { onclick: () => go('models') }, 'Set up models')),
+      h('div.step', h('b', '1 · CHOOSE YOUR MODELS'), 'Fully on this computer, your own Claude, Gemini, OpenAI, OpenRouter or Roar AI key, or Cocoon Cloud by request.', h('button.btn.green.sm', { onclick: () => go('models') }, 'Set up models')),
       h('div.step', h('b', '2 · ALLOW ACCESS'), 'The microphone, and on a Mac the screen and system audio permission, so it can hear the call.', h('button.btn.sm', { onclick: () => go('settings', { focus: 'perms' }) }, 'Check permissions')),
       h('div.step', h('b', '3 · TRY DICTATION'), h('span', 'Hold ', h('kbd.talk-key', keyLabel()), ' and talk in any app. Let go and the words appear.'),
         h('div.row', { style: 'gap:8px' }, h('button.btn.sm', { onclick: () => go('dictation') }, 'Dictation'), pressKeyBtn(() => document.querySelectorAll('.talk-key').forEach((k) => { k.textContent = keyLabel(); }), 'Change key')))));
@@ -681,7 +688,8 @@ async function models(arg) {
     if (id === 'gemini') return newestSub('gemini');
     if (id === 'openai') return newestSub('openai');
     if (id === 'local') return localWriteSub();
-    if (id === 'openrouter') return openrouterSub();
+    if (id === 'openrouter') return gatewaySub(GATEWAY.openrouter);
+    if (id === 'roar') return gatewaySub(GATEWAY.roar);
     if (id === 'custom') return customSub('write');
     return null;
   }));
@@ -694,9 +702,9 @@ async function models(arg) {
     for (const [id, e] of Object.entries(defs)) {
       const on = S[kind] === id;
       const ready = engineReady(kind, id);
-      const needs = !ready && e.key ? h('span.tag.amber', e.key === 'cocoonCode' ? 'By request' : id === 'custom' ? 'Needs setting up' : id === 'openrouter' && K.openrouter ? 'Pick a model' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
+      const needs = !ready && e.key ? h('span.tag.amber', e.key === 'cocoonCode' ? 'By request' : id === 'custom' ? 'Needs setting up' : GATEWAY[id] && K[id] ? 'Pick a model' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
       const c = h('div.choice' + (on ? '.on' : ''), { onclick: async (ev) => { if (ev.target.closest('.sub')) return; await save({ [kind]: id }); refreshModels(); } },
-        h('b', e.name), h('span.hint', e.blurb), h('div.row', needs, !ready && e.key && id !== 'custom' && !(id === 'openrouter' && K.openrouter) ? h('button.btn.ghost.sm', { onclick: (ev) => { ev.stopPropagation(); go('settings', { focus: e.key === 'cocoonCode' ? 'account' : 'keys' }); } }, e.key === 'cocoonCode' ? 'Ask for access →' : 'Add key →') : null));
+        h('b', e.name), h('span.hint', e.blurb), h('div.row', needs, !ready && e.key && id !== 'custom' && !(GATEWAY[id] && K[id]) ? h('button.btn.ghost.sm', { onclick: (ev) => { ev.stopPropagation(); go('settings', { focus: e.key === 'cocoonCode' ? 'account' : 'keys' }); } }, e.key === 'cocoonCode' ? 'Ask for access →' : 'Add key →') : null));
       const s = on ? sub(id) : null;
       if (s) c.append(h('div.sub', s));
       g.append(c);
@@ -744,29 +752,30 @@ async function models(arg) {
     if (!K[c.key]) tell();
     return h('div', { style: 'display:grid;gap:6px' }, sel, info, footer || null);
   }
-  /* OpenRouter: pick from its live list, with the price and whether it reads pictures. */
-  function openrouterSub() {
-    const input = h('input', { type: 'text', value: S.openrouterModel, placeholder: 'Search, e.g. claude, gemini, llama', list: 'or-models', spellcheck: false });
-    const dl = h('datalist#or-models');
-    const info = h('span.hint', K.openrouter ? 'Loading OpenRouter’s models…' : 'Add your OpenRouter key in Settings first; then pick a model here.');
+  /* OpenRouter and Roar AI: pick from the service's live list, with the price
+     and whether it reads pictures. */
+  function gatewaySub(g) {
+    const input = h('input', { type: 'text', value: S[g.saveKey], placeholder: 'Search, e.g. claude, gemini, ' + g.example, list: g.id + '-models', spellcheck: false });
+    const dl = h('datalist#' + g.id + '-models');
+    const info = h('span.hint', K[g.id] ? 'Loading ' + g.who + '’s models…' : 'Add your ' + g.who + ' key in Settings first; then pick a model here.');
     let models = [];
     const describe = () => {
       const m = models.find((x) => x.id === input.value.trim());
       if (!input.value.trim()) { info.textContent = models.length ? models.length + ' models, newest first. Type to search.' : info.textContent; return; }
-      if (!m) { info.textContent = models.length ? 'Not in OpenRouter’s list. Check the name.' : ''; return; }
+      if (!m) { info.textContent = models.length ? 'Not in ' + g.who + '’s list. Check the name.' : ''; return; }
       const price = m.inPrice != null ? '$' + m.inPrice.toFixed(2) + ' in / $' + (m.outPrice || 0).toFixed(2) + ' out per million tokens' : '';
       info.textContent = [m.name, price, m.images === true ? 'reads pictures' : m.images === false ? 'text only: sketches, photos and screenshots are skipped' : ''].filter(Boolean).join(' · ');
     };
     input.addEventListener('input', describe);
-    input.addEventListener('change', async () => { await save({ openrouterModel: input.value.trim() }); describe(); });
-    api.openrouter.models().then((r) => {
+    input.addEventListener('change', async () => { await save({ [g.saveKey]: input.value.trim() }); describe(); });
+    if (K[g.id] || g.id === 'openrouter') g.list().then((r) => {
       if (!r.ok) { info.textContent = r.message || 'Couldn’t load the list. You can still type a model name.'; return; }
       models = r.models;
       dl.append(...models.slice(0, 600).map((m) => h('option', { value: m.id }, m.name)));
       describe();
     });
     return h('div', { style: 'display:grid;gap:8px' }, h('label.field', h('span', 'Model'), input), dl, info,
-      h('a.hint', { href: 'https://openrouter.ai/models', target: '_blank' }, 'Browse OpenRouter’s models ↗'));
+      h('a.hint', { href: g.browse, target: '_blank' }, 'Browse ' + g.who + '’s models ↗'));
   }
   /* Any OpenAI-compatible service: one address and key, a model for each job. */
   function customSub(kind) {
@@ -1187,6 +1196,7 @@ async function settingsView(arg) {
     ['openai', 'OpenAI', 'https://platform.openai.com/api-keys'],
     ['elevenlabs', 'ElevenLabs', 'https://elevenlabs.io/app/settings/api-keys'],
     ['openrouter', 'OpenRouter (hundreds of models)', 'https://openrouter.ai/settings/keys'],
+    ['roar', 'Roar AI (Cocoon partner, 200+ models)', 'https://cloud.roar-ai.com/console/signup'],
     ['exa', 'Exa (web search for Live insights)', 'https://dashboard.exa.ai/api-keys'],
     ['tavily', 'Tavily (web search for Live insights)', 'https://app.tavily.com/home'],
     ['firecrawl', 'Firecrawl (web search for Live insights)', 'https://www.firecrawl.dev/app/api-keys'],

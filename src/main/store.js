@@ -12,7 +12,7 @@ const DEFAULTS = {
   // engines
   hear: 'cocoon',              // cocoon | gemini | elevenlabs | openai | custom | local
   geminiHear: 'auto',          // auto | gemini-transcribe-1 | gemini-4-hydrogen | gemini-3.5-flash-lite
-  write: 'cocoon',             // cocoon | claude | gemini | openai | openrouter | custom | local
+  write: 'cocoon',             // cocoon | claude | gemini | openai | openrouter | roar | custom | local
   claudeModel: 'newest', // newest (the newest Opus, follows Anthropic's releases) | a Claude model id
   geminiWrite: 'newest',       // newest (follows Google's releases) | a Gemini model id
   openaiModel: 'gpt-6.2-sol', // newest (follows OpenAI's releases) | a GPT model id; Sol by default, since the newest Astra costs four times as much
@@ -21,6 +21,7 @@ const DEFAULTS = {
   localModel: 'qwen3.5:9b',
   /* OpenRouter (one key, many models) and any OpenAI-compatible service. */
   openrouterModel: '',
+  roarModel: '',               // Roar AI, a Cocoon partner: one key, many models
   customBase: '',              // https://… ending in /v1 (http only for this computer)
   customModel: '',
   customHearModel: '',
@@ -107,7 +108,7 @@ const DEFAULTS = {
   mcp: { enabled: false, contacts: false },
 };
 
-const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode', 'openrouter', 'custom', 'exa', 'tavily', 'firecrawl'];
+const KEY_NAMES = ['anthropic', 'gemini', 'openai', 'elevenlabs', 'local', 'cocoonCode', 'openrouter', 'roar', 'custom', 'exa', 'tavily', 'firecrawl'];
 
 let cache = null;
 const file = () => path.join(app.getPath('userData'), 'settings.json');
