@@ -15,6 +15,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - Privacy mode (on by default): the panel, the pill and the dictation bar ask the system to leave them out of screen shares, recordings and screenshots, even of the whole screen, so only you see your notes and insights. Switch it with the eye at the top of the panel or in Settings › Meetings. Off, they show like any other window. Either way the app's own screenshots of the call leave them out. On newer Macs some apps can still capture a protected window, and a camera pointed at the screen sees everything, so check once before an important call.
 - Transcript or Just record: a switch at the top of the panel. Just record shows only that it's recording (and how many lines it has heard), with your notes pad; no lines, speaker questions or insight cards while you talk, so there's nothing to keep checking. It keeps hearing and naming voices behind the scenes, and the transcript, notes and insights appear when you stop. Switch any time, or pick the default in Settings › Meetings.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
+- One click copies a short message telling everyone you're taking notes, ready to paste into the meeting chat.
 - Connect your Google or Outlook calendar with its private iCal link (Settings › Calendar). The Meetings page shows what's coming up; starting notes from a meeting brings its title, the people invited and the agenda from the invite, and a nudge appears when it begins. **Join** opens the call link and starts notes together.
 
 **Live insights, beside the call**
@@ -46,6 +47,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
   - type "Alex: it was raining today" in your notes, and the voice that said it becomes Alex;
   - from the conversation: "I'm Alex"; "Priyangani, can you explain that?" followed by the next voice to answer; "Thanks, Ruwani" right after someone spoke;
   - about once a minute the writing model reads the conversation with the people list and agenda, and names voices it is sure of, saying why.
+- A quick "yes", a laugh or two people talking at once joins the person it sounds like instead of becoming a new speaker. A voice that sounds like nobody in the meeting stays apart, so a real newcomer isn't folded into someone else.
 - Names you set are never changed by the app. Names given automatically show their reason and can be undone with one tap.
 - The notes credit decisions and action items to people by name.
 - Optionally, named voices can be remembered between meetings. This is off by default.
@@ -54,11 +56,14 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 - Every meeting gets an Insights tab: talk time, turns and questions for each voice, a balance score, and how engaged each person was. These are counted on the device from the transcript.
 - The writing model also reads the meeting for its topics (with times and who raised them), what each person put forward, the decisions, the open questions and the tone. It can be switched off in Settings › Meeting insights.
 - The Meetings page shows your week: meetings and minutes, a streak, the people you meet most and the last 14 days.
+- Pin a meeting to keep it at the top of Pinned. Drafts lists the meetings that don't have notes yet.
 
 **People**
 - Everyone you meet gets a page: role, company, other spellings of their name, emails, phone numbers and LinkedIn, X, Instagram, Facebook, GitHub or a website, plus tags and your own notes.
 - After each meeting the app keeps a short note on how each person works, built only from what they said and did in meetings and only about work, and a list of facts (what they own, what they're working on). Edit or delete either; switch it off in Settings.
 - What's known about the people in a meeting helps the next meeting's notes and speaker names. Contact details are never sent to a model.
+- People is a table you can search and sort, with a card for whoever you pick. **Companies** groups everyone by company (the AI suggests companies from what was said), **My company** marks your own so your colleagues come first, and **Review speakers** lists voices that still need a name.
+- Two people with the same name stay two people. Say which one spoke, move a meeting to the right person, or join two entries that turn out to be one.
 
 **Find anything**
 - One search bar on Meetings and on the Map finds people, companies, meetings, decisions, updates, next steps, open questions, topics, your own notes and any word or "exact phrase" anyone said, as you type.
@@ -86,6 +91,21 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the MIT l
 **AI agents can read your meetings (MCP)**
 - Settings › AI agents turns on a small read-only MCP server, so Claude Code, Claude Desktop, Cursor, Dots and other MCP apps can list, search and read your meetings, notes and people.
 - One command adds it to Claude Code; a JSON block covers the others. It runs on your computer, needs no Node install, and is off until you turn it on. Contact details are left out unless you also switch them on.
+
+**Sketches and photos**
+- A sketch pad in every meeting: pen, marker, highlighter, arrows, boxes and text in six colours. On a touch screen or pen tablet, a hand resting on the glass is ignored.
+- Colours mean something to the notes: red is important, green a decision, orange a question. Arrows are written as A → B and anything highlighted comes out in bold. Change the meanings with **Change** under the sketch pad.
+- Add photos of a whiteboard, a page of notes or a building plan: the AI reads the words, labels and measurements. Location and camera details are removed when a photo is added.
+- Draw on any photo or screenshot, for example to circle a room on a plan or mark up a slide.
+- Every picture has a **Use in notes** switch. Edit what the AI read, or have it read the picture again. Add pictures during the call from the panel or afterwards from the meeting: paste, drop a file or press Photo.
+
+**Bring in a recording**
+- Import an MP3, WAV, M4A, MP4, MOV or other recording up to 2 GB: drop it on the Meetings page or use **Import recording**.
+- It finds each voice and asks who they might be, then transcribes speaker by speaker and writes the notes. The file's name, size and date stay with the meeting, and a copy of the recording is kept in the meeting's folder.
+
+**Keeping up to date**
+- Once a day the app asks mycocoon.life whether a newer version is out, sending only its own version number. When there is one, a note appears in the sidebar with **Download** and **Later**, and your computer shows one notification.
+- Check any time from **Check for Updates…** in the app menu (Mac), the menu bar or tray icon, or Settings › Updates. Nothing installs by itself. Turn the daily check off in Settings › Updates.
 
 **Wellbeing**
 - Optional water reminders while you're at the computer (click one when you've had a glass and the Meetings page counts them), and a nudge to stand up and stretch after a long run of meetings. Both off by default; water can be held during meetings.
