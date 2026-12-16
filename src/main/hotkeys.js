@@ -1,4 +1,4 @@
-/* Dictation keys, Wispr Flow style.
+/* Dictation keys.
  *
  *   Hold the talk key (Right Option on Mac, Right Ctrl on Windows) and speak;
  *   let go and the text is typed where your cursor is.

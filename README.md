@@ -10,7 +10,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 - A slim panel sits at the edge of your screen. It hears your microphone ("Me") and the call's sound ("Them"), so nothing joins Zoom, Meet or Teams and nobody sees a recorder in the participant list.
 - Live words: with Cocoon Cloud or your own ElevenLabs key, words appear as people speak and settle into timed lines when they pause. In Sinhala and the Sri Lankan mix, Cocoon Cloud hears each line again more carefully a few seconds later. Each word in its own script, or in Roman letters for Singlish and Tanglish.
 - Heard in the wrong language? For 20 seconds after a line appears, click it (or the small language tag beside it) and pick another: that line's own audio is heard again in that language. Tick "Also for the rest of the meeting" to switch the meeting too. After 20 seconds the line's audio is let go and the line is saved as it is, so there is no going back.
-- Type your own notes while you listen. Whatever you write steers the AI notes, Granola-style, and ⌘/Ctrl+Enter stamps the time.
+- Type your own notes while you listen. Whatever you write steers the AI notes, and ⌘/Ctrl+Enter stamps the time.
 - Screenshots: one click, a hotkey, or automatically when the shared screen changes. Pick which ones the AI reads; slides and numbers on screen end up in the notes.
 - Privacy mode (on by default): the panel, the pill and the dictation bar ask the system to leave them out of screen shares, recordings and screenshots, even of the whole screen, so only you see your notes and insights. Switch it with the eye at the top of the panel or in Settings › Meetings. Off, they show like any other window. Either way the app's own screenshots of the call leave them out. On newer Macs some apps can still capture a protected window, and a camera pointed at the screen sees everything, so check once before an important call.
 - Transcript or Just record: a switch at the top of the panel. Just record shows only that it's recording (and how many lines it has heard), with your notes pad; no lines, speaker questions or insight cards while you talk, so there's nothing to keep checking. It keeps hearing and naming voices behind the scenes, and the transcript, notes and insights appear when you stop. Switch any time, or pick the default in Settings › Meetings.
@@ -120,7 +120,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 - Put your own name and logo at the top of the app, so a team can roll it out under its own brand.
 - Settings › Minimised pill: show the Cocoon logo, your logo or just the sound bars; a dark, light or own-colour pill; three sizes.
 
-**Dictation, Wispr Flow-style**
+**Dictation in any app**
 - Hold a key (Right Option on a Mac, Right Ctrl on Windows, or any key you choose), talk, let go: clean text appears where your cursor is, in any app.
 - Double-tap for hands-free; Esc cancels.
 - Ums and false starts go, punctuation is fixed, self-corrections are applied ("Tuesday, no, Wednesday" → Wednesday).
@@ -295,6 +295,8 @@ build/          App and tray icons
 ## Licence
 
 Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The code is yours to use, change and share, in free or paid products. If you pass on a copy, keep the LICENSE and NOTICE files with it and say which files you changed. Contributions come under the same licence, patent grant included.
+
+The app also ships other people's open-source code: the speech recognition that runs on your computer (Transformers.js and ONNX Runtime), the Space Grotesk typeface and the dictation keys. Their licences are in full in `THIRD-PARTY-NOTICES.txt` inside the app; `npm install` writes it to `src/vendor`.
 
 Built by [Ammar Ahamed](https://ammarahamed.life) at [Cocoon](https://mycocoon.life).
 

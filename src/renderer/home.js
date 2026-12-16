@@ -1,6 +1,7 @@
 /* The main window: meetings, dictation, templates, models, settings. */
 import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel } from '../shared/local-models.js';
 import { LANG_NAMES, fillLangSelect } from './langs.js';
+import { consentText, consentToSave, consentDefault } from '../shared/consent.js';
 import * as More from './home-more.js';
 import * as Imports from './home-import.js';
 import * as Sketch from './home-sketch.js';
@@ -1177,8 +1178,8 @@ async function settingsView(arg) {
     setrow('Keep the panel on top', '', toggle(S.panelPinned, (v) => save({ panelPinned: v }))),
     setrow('Panel side', '', select(S.panelSide, { right: 'Right', left: 'Left' }, (v) => save({ panelSide: v }))),
     h('label.field', { style: 'margin-top:10px' }, h('span', 'Consent message (copied from the panel, to paste in the meeting chat)'),
-      h('textarea', { rows: 2, value: S.consentText, onchange: (e) => save({ consentText: e.target.value }) })),
-    h('p.hint', 'Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
+      h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } })),
+    h('p.hint', 'Left as it is, it follows your engines: it mentions an AI service unless both hearing and writing run on this computer. Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
 
   /* Calendar: a private link, read by this computer */
   page.append(h('h2.section', 'Calendar'), Cal.settings());

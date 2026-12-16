@@ -23,6 +23,7 @@ import { Track, Chunker, wav, RATE } from './audio.js';
 import { LiveStream } from './live.js';
 import { Room, parsePeople, uniquePeople, NEW, SURE } from './speakers.js';
 import { followLook, brandEl } from './look.js';
+import { consentText } from '../shared/consent.js';
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
@@ -736,7 +737,7 @@ $('lang').addEventListener('change', () => {
   for (const t of Object.values(tracks)) if (t.live) t.live.setLang($('lang').value);
 });
 $('consentBtn').addEventListener('click', async () => {
-  await navigator.clipboard.writeText(settings.consentText);
+  await navigator.clipboard.writeText(consentText(settings));
   toast('Consent message copied: paste it in the meeting chat');
 });
 
