@@ -34,6 +34,7 @@ import * as hf from './hf.js';
 import * as find from './find.js';
 import * as assist from './assist.js';
 import * as exporter from './exporter.js';
+import * as calendar from './calendar.js';
 const readJsonSafe = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -385,7 +386,18 @@ ipcMain.handle('updates:later', () => {
 });
 
 /* ── meetings ── */
-async function startMeeting({ title, lang, template }) {
+/* Who's here, the agenda, call or room, and the calendar event, when a
+   meeting starts from the calendar. Checked here: a window sends them. */
+function startExtras({ people: ppl, agenda, mode, calendar: cal } = {}) {
+  const x = {};
+  if (Array.isArray(ppl)) x.people = ppl.slice(0, 40).map((p) => ({ name: String((p && p.name) || '').slice(0, 80), role: String((p && p.role) || '').slice(0, 80) })).filter((p) => p.name);
+  if (agenda) x.agenda = String(agenda).slice(0, 4000);
+  if (mode === 'call' || mode === 'room') x.mode = mode;
+  if (cal && typeof cal === 'object' && cal.key) x.calendar = { key: String(cal.key).slice(0, 400), title: String(cal.title || '').slice(0, 200), start: String(cal.start || '').slice(0, 40), end: String(cal.end || '').slice(0, 40), app: String(cal.app || '').slice(0, 40) };
+  return x;
+}
+
+async function startMeeting({ title, lang, template, ...more }) {
   const s = getSettings();
   if (meeting) { createPanel(); return meeting; }
   /* Cocoon Cloud counts each meeting as one of the day's free sessions. */
@@ -397,6 +409,9 @@ async function startMeeting({ title, lang, template }) {
     }
   }
   const m = lib.create({ title: title || '', lang: lang || s.lang, template: template || s.template });
+  const extras = startExtras(more);
+  if (Object.keys(extras).length) lib.update(m.id, extras);
+  if (extras.calendar) calendar.markNudged(extras.calendar.key);
   meeting = { id: m.id, started: Date.now(), lang: m.lang, template: m.template, title: m.title, shots: 0, autoShot: null };
   const startMin = !!(s.dock && s.dock.startMin), existed = !!(win.panel && !win.panel.isDestroyed());
   createPanel({ minimised: startMin });
@@ -499,8 +514,11 @@ setInterval(async () => {
   if (meetingAskedFor === live) return;
   meetingAskedFor = live;
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: live + ' call started', body: 'Take notes with Cocoon Notes? Nothing joins the call.', silent: true });
-  n.on('click', () => tryStart({ title: live + ' call' }));
+  /* A meeting on the calendar right now names the call, and brings its people. */
+  const ev = calendar.now();
+  if (ev) calendar.markNudged(ev.key);
+  const n = new Notification({ title: ev ? ev.title : live + ' call started', body: (ev ? live + ' call started. ' : '') + 'Take notes with Cocoon Notes? Nothing joins the call.', silent: true });
+  n.on('click', () => (ev ? startFromCalendar(ev.key) : tryStart({ title: live + ' call' })));
   n.show();
 }, 5000);
 
@@ -614,6 +632,32 @@ ipcMain.handle('settings:set', (_, patch) => {
   updateTray();
   return fullSettings();
 });
+/* ── IPC: calendars by private link ── */
+function startFromCalendar(key) {
+  const o = calendar.meetingFor(key);
+  return o ? tryStart(o) : tryStart({});
+}
+ipcMain.handle('calendar:status', () => calendar.status());
+ipcMain.handle('calendar:upcoming', (_, o) => calendar.upcoming(o || {}));
+ipcMain.handle('calendar:add', (_, url) => calendar.add(url));
+ipcMain.handle('calendar:remove', (_, id) => calendar.remove(id));
+ipcMain.handle('calendar:rename', (_, { id, name } = {}) => calendar.rename(id, name));
+ipcMain.handle('calendar:refresh', () => calendar.refresh());
+ipcMain.handle('calendar:start', (_, key) => {
+  const o = calendar.meetingFor(key);
+  if (!o) return { ok: false, message: 'That meeting is no longer on the calendar.' };
+  return startMeeting(o).then((m) => ({ ok: true, id: m.id }), (e) => ({ ok: false, error: e.code, message: e.message }));
+});
+/* Opens the call link (https, a known call app) and starts notes. */
+ipcMain.handle('calendar:join', async (_, key) => {
+  const url = calendar.callLink(key);
+  if (url && process.env.COCOON_NOTES_TEST === '1') console.log('[calendar] join: opens ' + new URL(url).hostname);
+  else if (url) shell.openExternal(url).catch(() => {});
+  const o = calendar.meetingFor(key);
+  if (!o) return { ok: false, message: 'That meeting is no longer on the calendar.' };
+  return startMeeting(o).then((m) => ({ ok: true, id: m.id }), (e) => ({ ok: false, error: e.code, message: e.message }));
+});
+
 ipcMain.handle('keys:status', () => keyStatus());
 ipcMain.handle('keys:set', async (_, { name, value }) => {
   const saved = await saveKey(name, value);
@@ -1319,6 +1363,7 @@ app.whenReady().then(async () => {
 
   createPill();
   applyHotkeys();
+  calendar.init({ changed: () => broadcast('calendar:changed'), isLive: () => !!meeting, start: (key) => startFromCalendar(key) });
   reminders.start({ isLive: () => !!meeting, onClick: (k) => { if (k === 'water') { reminders.addGlass(); broadcast('stats:changed'); } } });
   const s = getSettings();
   if (s.mcp && s.mcp.enabled) { try { installMcp(); } catch { /* Settings shows it */ } }

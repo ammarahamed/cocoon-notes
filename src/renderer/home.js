@@ -7,6 +7,7 @@ import * as Sketch from './home-sketch.js';
 import * as Pictures from './home-pictures.js';
 import * as Find from './home-find.js';
 import * as Exports from './home-export.js';
+import * as Cal from './home-calendar.js';
 import { followLook, brandEl, cocoonMark, logoUrl, ACCENTS, THEMES, FONTS, SIZES, DEFAULT_LOOK, DEFAULT_DOCK, validColour } from './look.js';
 const api = window.cocoon;
 const content = document.getElementById('content');
@@ -228,7 +229,8 @@ async function meetings(arg) {
   page.append(h('div.find-wrap', finder, h('kbd.k-hint', S.platform === 'darwin' ? '⌘ K' : 'Ctrl K')), found, home);
   home.append(imp.cards);
   if (!ready) home.append(welcome());
-  home.append(activity());
+  const coming = Cal.comingUp();
+  home.append(coming.el, activity());
   const bar = h('div.list-bar');
   const list = h('div.mlist');
   home.append(bar, list);
@@ -284,6 +286,7 @@ async function meetings(arg) {
     }
   }
   items = await api.meetings.list('');
+  coming.setMeetings(items);
   draw();
 }
 /* This week at a glance; "View activity" opens the full numbers. */
@@ -1176,6 +1179,9 @@ async function settingsView(arg) {
       h('textarea', { rows: 2, value: S.consentText, onchange: (e) => save({ consentText: e.target.value }) })),
     h('p.hint', 'Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.')));
 
+  /* Calendar: a private link, read by this computer */
+  page.append(h('h2.section', 'Calendar'), Cal.settings());
+
   /* Live insights in the meeting panel */
   const A = { live: true, quick: true, autoWeb: false, engine: '', name: '', search: 'auto', ...(S.assist || {}) };
   const saveA = (patch) => save({ assist: patch });
@@ -1352,6 +1358,7 @@ async function settingsView(arg) {
   if (S.platform !== 'darwin') document.body.classList.add('win');
   followLook(api, S.look);
   More.init({ api, h, toast, go: (v, a) => go(v, a), setrow, toggle, select, save, S: () => S, fmtDate, fmtDur, content });
+  Cal.init({ api, h, toast, go: (v, a) => go(v, a), setrow, toggle, save, S: () => S });
   Sketch.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, save, content });
   Pictures.init({ api, h, toast, go: (v, a) => go(v, a), S: () => S, content });
   Find.init({ api, h, toast, go: (v, a) => go(v, a), debounce });

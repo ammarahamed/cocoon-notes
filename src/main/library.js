@@ -139,7 +139,7 @@ export function list(query) {
     const firstLine = notes.split('\n').find((l) => l.trim() && !/^#/.test(l)) || '';
     out.push({ id: name, title: meta.title || name.slice(16) || 'Meeting', started: meta.started, duration: meta.duration, hasNotes: !!notes.trim(), preview: firstLine.replace(/[*_#>`-]/g, '').trim().slice(0, 140), shots: (meta.shots || []).length,
       imported: meta.source && meta.source.kind === 'file' ? { name: meta.source.name, status: meta.source.status } : null,
-      pinned: !!meta.pinned, ...whoWasThere(meta) });
+      pinned: !!meta.pinned, calendar: (meta.calendar && meta.calendar.key) || '', ...whoWasThere(meta) });
   }
   return out.sort((a, b) => String(b.started).localeCompare(String(a.started)));
 }

@@ -74,6 +74,8 @@ contextBridge.exposeInMainWorld('cocoon', {
   link: { open: invoke('link:open') },
   perms: { get: invoke('perms:get'), ask: invoke('perms:ask') },
   hotkeys: { apply: invoke('hotkeys:apply') },
+  calendar: { status: invoke('calendar:status'), upcoming: invoke('calendar:upcoming'), add: invoke('calendar:add'), remove: invoke('calendar:remove'),
+    rename: invoke('calendar:rename'), refresh: invoke('calendar:refresh'), start: invoke('calendar:start'), join: invoke('calendar:join'), onChange: on('calendar:changed') },
   people: { list: invoke('people:list'), get: invoke('people:get'), save: invoke('people:save'), remove: invoke('people:remove'), names: invoke('people:names'), assign: invoke('people:assign'), unassign: invoke('people:unassign'), merge: invoke('people:merge'), onChange: on('people:changed') },
   insights: { get: invoke('insights:get'), run: invoke('insights:run'), onChange: on('insights:changed') },
   stats: { dashboard: invoke('stats:dashboard'), onChange: on('stats:changed') },
