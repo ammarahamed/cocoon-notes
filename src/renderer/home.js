@@ -238,6 +238,7 @@ async function meetings(arg) {
   home.append(imp.cards);
   if (!ready) home.append(welcome());
   permTip().then((el) => { if (el) home.prepend(el); });
+  lockedTip().then((el) => { if (el) home.prepend(el); });
   backupTip().then((el) => { if (el) home.insertBefore(el, home.querySelector('.welcome') ? home.querySelector('.welcome').nextSibling : home.firstChild); });
   const coming = Cal.comingUp();
   home.append(coming.el, activity());
@@ -407,6 +408,39 @@ async function permTip() {
     h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, fix,
       h('button.btn.ghost.sm', { onclick: async () => { await save({ permTipFor: S.version }); card.remove(); } }, 'Not now')));
   return card;
+}
+
+/* Saved keys that are there but locked (store.js KeyLockedError): on a Mac
+   the keychain trusts only the build that saved them, and every update of
+   the not yet Developer ID signed app is a new build. Shown until they open,
+   because nothing that needs them works meanwhile. */
+function lockedSay(what) {
+  const thing = { code: 'Your Cocoon Cloud code is', key: 'This key is', one: 'It’s', all: 'They’re' }[what];
+  const it = what === 'all' ? 'them' : 'it';
+  return S.platform === 'darwin'
+    ? thing + ' still saved on this computer, but macOS is keeping ' + it + ' locked: it trusts only the version of Cocoon Notes that saved ' + it + ', and this is a new version. Reopen Cocoon Notes, and when macOS asks whether it may use “Cocoon Notes Safe Storage”, type your Mac password and click Always Allow.'
+    : thing + ' still saved on this computer, but ' + (what === 'all' ? 'they' : 'it') + ' couldn’t be unlocked. Reopen Cocoon Notes; if ' + (what === 'all' ? 'they stay' : 'it stays') + ' locked, enter ' + it + ' again in Settings.';
+}
+function reopenBtn(msg) {
+  const b = h('button.btn.green.sm', { onclick: async () => {
+    b.disabled = true;
+    const r = await api.keys.reopen().catch(() => ({ ok: false }));
+    if (!r.ok) { b.disabled = false; if (msg) msg.textContent = r.message || 'Couldn’t reopen. Quit Cocoon Notes and open it again.'; else toast(r.message || 'Couldn’t reopen. Quit Cocoon Notes and open it again.', true); }
+  } }, 'Reopen Cocoon Notes');
+  return b;
+}
+async function lockedTip() {
+  const k = await api.keys.status().catch(() => null);
+  const names = (k && k.locked) || [];
+  if (!names.length) return null;
+  const NAMES = { cocoonCode: 'Cocoon Cloud', anthropic: 'Claude', gemini: 'Gemini', openai: 'OpenAI', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter', roar: 'Roar AI', exa: 'Exa', tavily: 'Tavily', firecrawl: 'Firecrawl', custom: 'your own service', local: 'your local server' };
+  const list = names.map((n) => NAMES[n] || n);
+  const which = list.length === 1 ? list[0] : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+  return h('div.backup-tip.warn-tip.locked-tip',
+    h('div', h('b', (names.length === 1 ? 'Your ' + which + (names[0] === 'cocoonCode' ? ' code is' : ' key is') : 'Your keys for ' + which + ' are') + ' locked'),
+      h('p', lockedSay(names.length === 1 ? 'one' : 'all'))),
+    h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, reopenBtn(),
+      h('button.btn.ghost.sm', { onclick: () => go('settings') }, names.length === 1 ? 'Enter it again' : 'Enter them again')));
 }
 
 /* Suggested once, after setup: a backup offline model. If the internet
@@ -888,7 +922,7 @@ async function models(arg) {
     for (const [id, e] of Object.entries(defs)) {
       const on = S[kind] === id;
       const ready = engineReady(kind, id);
-      const needs = !ready && e.key ? h('span.tag.amber', e.key === 'cocoonCode' ? 'By request' : id === 'custom' ? 'Needs setting up' : GATEWAY[id] && K[id] ? 'Pick a model' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
+      const needs = !ready && e.key ? h('span.tag.amber', (K.locked || []).includes(e.key) ? 'Locked' : e.key === 'cocoonCode' ? 'By request' : id === 'custom' ? 'Needs setting up' : GATEWAY[id] && K[id] ? 'Pick a model' : 'Needs a key') : ready && e.key ? h('span.tag.green', 'Ready') : null;
       const c = h('div.choice' + (on ? '.on' : ''), { onclick: async (ev) => { if (ev.target.closest('.sub')) return; await save({ [kind]: id }); refreshModels(); } },
         h('b', e.name), h('span.hint', e.blurb), h('div.row', needs, !ready && e.key && id !== 'custom' && !(GATEWAY[id] && K[id]) ? h('button.btn.ghost.sm', { onclick: (ev) => { ev.stopPropagation(); go('settings', { focus: e.key === 'cocoonCode' ? 'account' : 'keys' }); } }, e.key === 'cocoonCode' ? 'Ask for access →' : 'Add key →') : null));
       const s = on ? sub(id) : null;
@@ -1327,8 +1361,16 @@ async function settingsView(arg) {
   const drawAccount = () => {
     account.innerHTML = '';
     const connected = !!(S.cocoonEmail && K.cocoonCode);
+    const locked = !connected && (K.locked || []).includes('cocoonCode') && !account.dataset.retype;
     account.append(h('div.eyebrow', 'Cocoon Cloud: by request'),
       h('p.hint', { style: 'margin:6px 0 12px' }, 'Meeting notes, dictation and picture reading on Cocoon’s servers, with Gemini for Sinhala and Tamil. A few meetings a day. It’s by request: ask below and we’ll email you a code when it’s approved. Or use a model on this computer, or your own key below.'));
+    if (locked) {
+      account.append(h('div.row', { style: 'gap:10px' }, h('span.tag.amber', 'Locked'), S.cocoonEmail ? h('span', S.cocoonEmail) : null),
+        h('p', { style: 'margin:10px 0' }, lockedSay('code')),
+        h('div.row', { style: 'gap:10px' }, reopenBtn(accMsg),
+          h('button.btn.ghost.sm', { onclick: () => { account.dataset.retype = '1'; drawAccount(); } }, 'Enter my code again')), accMsg);
+      return;
+    }
     if (connected) {
       account.append(h('div.row', { style: 'gap:10px' }, h('span.tag.green', 'Connected'), h('span', S.cocoonEmail),
         h('button.btn.ghost.sm', { onclick: async () => { const r = await api.account.verify({ email: S.cocoonEmail }); accMsg.textContent = r.ok ? 'Working. ' + (r.remaining != null ? r.remaining + ' meetings left today.' : '') : (r.message || 'Not working.'); } }, 'Check'),
@@ -1390,8 +1432,10 @@ async function settingsView(arg) {
     ['local', 'Local server key (optional)', null],
   ];
   for (const [name, label, url] of KEYDEF) {
-    const input = h('input', { type: 'password', placeholder: K[name] ? 'Saved ' + K[name] : 'Paste key', autocomplete: 'off' });
-    const st = h('span.state', K[name] ? 'Saved' : '');
+    const isLocked = !K[name] && (K.locked || []).includes(name);
+    const input = h('input', { type: 'password', placeholder: K[name] ? 'Saved ' + K[name] : isLocked ? 'Saved, but locked' : 'Paste key', autocomplete: 'off' });
+    const st = h('span.state', K[name] ? 'Saved' : isLocked ? 'Locked' : '');
+    if (isLocked) st.title = lockedSay('key');
     keys.append(h('div.keyrow', h('div', h('div.name', label), url ? h('a.hint', { href: url, target: '_blank' }, 'Get a key') : null), input,
       h('button.btn.sm', { onclick: async () => {
         if (!input.value.trim()) return;

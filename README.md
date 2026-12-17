@@ -245,6 +245,8 @@ Then allow the microphone, Screen & System Audio Recording (to hear the call and
 
 Until the app is signed with a Developer ID, macOS keeps those switches for the old version after an update: they look on but don't work, and the panel says "Mic only". **Fix it for me** (in the panel, on the Meetings page or in Settings › Permissions) clears Cocoon Notes' own old switch and asks again, so you just turn it on.
 
+The same goes for your saved keys and Cocoon Cloud code: the keychain trusts only the version that saved them. After an update they show as **Locked** (Settings, and a card on the Meetings page) rather than missing. Click **Reopen Cocoon Notes**, and when macOS asks whether Cocoon Notes may use "Cocoon Notes Safe Storage", type your Mac password and choose **Always Allow**. Or enter the key or code again.
+
 **Windows.** Run the installer. If SmartScreen warns about an unknown publisher, choose More info › Run anyway.
 
 ## Build it yourself

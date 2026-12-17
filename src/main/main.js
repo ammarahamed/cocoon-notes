@@ -412,7 +412,8 @@ async function startMeeting({ title, lang, template, ...more }) {
   if (s.hear === 'cocoon' || s.write === 'cocoon') {
     try { await engines.cocoon('start', {}); } catch (e) {
       createHome();
-      send(win.home, 'home:navigate', { view: 'models', message: e.message });
+      /* Locked keys are unlocked from Settings (Reopen), not fixed in Models. */
+      send(win.home, 'home:navigate', { view: e.code === 'keys_locked' ? 'settings' : 'models', message: e.code === 'keys_locked' ? 'Cocoon Cloud can’t start: your saved code is locked. See Cocoon Cloud below.' : e.message });
       throw e;
     }
   }
@@ -686,6 +687,15 @@ ipcMain.handle('calendar:join', async (_, key) => {
 });
 
 ipcMain.handle('keys:status', () => keyStatus());
+/* Saved keys locked after an update (see KeyLockedError in store.js): a fresh
+   start makes macOS ask again, and Always Allow unlocks them. Never while a
+   meeting is on, since quitting ends it. */
+ipcMain.handle('keys:reopen', () => {
+  if (meeting) return { ok: false, message: 'Stop the meeting first: reopening Cocoon Notes ends it.' };
+  if (process.env.COCOON_NOTES_TEST === '1') { console.log('[keys] reopen'); return { ok: true, test: true }; }
+  app.relaunch(); app.quit();
+  return { ok: true };
+});
 ipcMain.handle('keys:set', async (_, { name, value }) => {
   const saved = await saveKey(name, value);
   if (saved !== true) return { ...(await keyStatus()), error: KEYCHAIN_HELP };
@@ -818,7 +828,7 @@ ipcMain.handle('sound:rehear', async (_, { id, from, lang }) => {
         const text = String(r.text || '').replace(/\s+/g, ' ').trim();
         if (r.engine === 'none') { failed++; why = why || r.note || ''; }
         else if (text && !SOUND_NOISE.test(text)) { raw[j.i] = j.head + text; changed++; }
-      } catch (e) { failed++; why = why || e.message; if (['quota', 'bad_code', 'not_approved', 'no_key', 'offline'].includes(e.code)) job.stop = true; }
+      } catch (e) { failed++; why = why || e.message; if (['quota', 'bad_code', 'not_approved', 'no_key', 'keys_locked', 'offline'].includes(e.code)) job.stop = true; }
       done++;
       broadcast('sound:progress', { id, done, total: done + jobs.length });
     }

@@ -153,17 +153,37 @@ function readKeys() {
 
 /* Keys are encrypted with the operating system's keychain (Electron
    safeStorage, async API). A key is never sent to a window. */
+
+/* A key that is saved but can't be unlocked is not a missing key. On a Mac
+   the keychain item trusts only the build that saved it, and until the app
+   is Developer ID signed every update is a new build: macOS then asks
+   whether Cocoon Notes may use "Cocoon Notes Safe Storage", and until
+   someone clicks Always Allow the saved keys stay locked. Saying "add your
+   key" then would be wrong, so this says what actually happened. */
+const LOCKED_MAC = 'Your saved keys are locked: macOS trusts only the version of Cocoon Notes that saved them, and this is a new version. Reopen Cocoon Notes, and when macOS asks whether it may use “Cocoon Notes Safe Storage”, type your Mac password and click Always Allow. Or enter the key or code again in Settings.';
+const LOCKED_OTHER = 'Your saved keys are locked: this computer couldn’t unlock them. Reopen Cocoon Notes, or enter the key or code again in Settings.';
+export class KeyLockedError extends Error {
+  constructor(name) { super(process.platform === 'darwin' ? LOCKED_MAC : LOCKED_OTHER); this.code = 'keys_locked'; this.key = name; }
+}
+/* Chromium marks what it encrypted with "v10"/"v11": base64 of that is not
+   a key someone pasted, so never hand it out as one. */
+const sealed = (buf) => buf.length > 3 && buf[0] === 0x76 && buf[1] === 0x31 && (buf[2] === 0x30 || buf[2] === 0x31);
+
 export async function getKey(name) {
   const enc = readKeys()[name];
   if (!enc) return '';
-  try {
-    if (await safeStorage.isAsyncEncryptionAvailable()) {
-      const r = await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'));
-      if (r.shouldReEncrypt) await setKey(name, r.result);
-      return r.result;
-    }
-    return Buffer.from(enc, 'base64').toString('utf8');
-  } catch { return ''; }
+  const raw = Buffer.from(enc, 'base64');
+  let can = false;
+  try { can = await safeStorage.isAsyncEncryptionAvailable(); } catch { can = false; }
+  if (can) {
+    let r;
+    try { r = await safeStorage.decryptStringAsync(raw); } catch { throw new KeyLockedError(name); }
+    if (!r || typeof r.result !== 'string') throw new KeyLockedError(name);
+    if (r.shouldReEncrypt) await setKey(name, r.result).catch(() => {});
+    return r.result;
+  }
+  if (sealed(raw)) throw new KeyLockedError(name);
+  return raw.toString('utf8');
 }
 
 export async function setKey(name, value) {
@@ -180,11 +200,12 @@ export async function setKey(name, value) {
 
 /* What the windows may know about keys: set or not, and the last 4 chars. */
 export async function keyStatus() {
-  const out = {};
+  const out = { locked: [] };
   for (const n of KEY_NAMES) {
-    const v = await getKey(n);
+    let v = '';
+    try { v = await getKey(n); } catch (e) { if (e.code === 'keys_locked') out.locked.push(n); }
     out[n] = v ? '••••' + v.slice(-4) : '';
   }
-  out.encrypted = await safeStorage.isAsyncEncryptionAvailable();
+  out.encrypted = await safeStorage.isAsyncEncryptionAvailable().catch(() => false);
   return out;
 }

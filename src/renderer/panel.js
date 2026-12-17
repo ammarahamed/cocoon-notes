@@ -434,7 +434,7 @@ async function refineOne({ line, pcm }) {
   const r = await api.meeting.hear({ wav: wav(pcm), who: line.who, prev: line.prevText || '', lang, at: line.t, purpose: 'refine' });
   /* Stop for the rest of the meeting only when it can't work today (used
      up, no access, no key). One failed try is just one. */
-  const stop = r && (['quota', 'bad_code', 'not_approved'].includes(r.error) || (r.engine === 'none' && /daily ceiling|no key/.test(r.note || '')));
+  const stop = r && (['quota', 'bad_code', 'not_approved', 'keys_locked'].includes(r.error) || (r.engine === 'none' && /daily ceiling|no key/.test(r.note || '')));
   if (stop) { refineOff = true; markMisheard(line, false); return; }
   /* Failed (a weak connection loses many): every line gets a second go, a
      misheard one a third, while the line can still change. */
@@ -655,7 +655,7 @@ async function transcribe(who, line, pcm) {
   const r = await api.meeting.hear({ wav: wav(pcm), who, prev: t ? t.prev : '', lang: $('lang').value, at: t ? line.t - t.from : line.t });
   const text = r.ok ? (r.text || '').trim() : '';
   if (!r.ok) {
-    if (r.error === 'no_key' || r.error === 'bad_code' || r.error === 'bad_key') alertBox(r.message);
+    if (['no_key', 'bad_code', 'bad_key', 'keys_locked'].includes(r.error)) alertBox(r.message);
     line.text = '';
     line.pending = false;              // a failed line never holds up the lines after it
     line.el.classList.remove('pending');
@@ -1286,7 +1286,7 @@ async function runCue(n) {
   ins.busy = false;
   if (!M) return;
   if (!r || !r.ok) {
-    const long = r && ['quota', 'no_key', 'not_approved', 'request_access', 'bad_code', 'no_model', 'bad_key'].includes(r.error);
+    const long = r && ['quota', 'no_key', 'not_approved', 'request_access', 'bad_code', 'no_model', 'bad_key', 'keys_locked'].includes(r.error);
     ins.backoff = Date.now() + (long ? 10 * 60_000 : 60_000);
     setInsState((r && r.message) || 'Live insights paused for a minute.', true);
     return;

@@ -598,7 +598,8 @@ export async function webPlan() {
   }
   if (want === 'duckduckgo') return { kind: 'free' };
   if (want === 'auto') {
-    for (const p of SEARCH_KEYS) { const key = await getKey(p); if (key) return { kind: 'key', provider: p, key }; }
+    /* A locked key is skipped here: auto just moves on to the next way. */
+    for (const p of SEARCH_KEYS) { const key = await getKey(p).catch(() => ''); if (key) return { kind: 'key', provider: p, key }; }
   }
   if (engine === 'cocoon') return { kind: 'cloud' };
   if (WEB_ENGINES.includes(engine)) return { kind: 'model' };
