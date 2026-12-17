@@ -1,7 +1,7 @@
 /* The main window: meetings, dictation, templates, models, settings. */
-import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel } from '../shared/local-models.js';
+import { HEAR_MODELS, WRITE_MODELS, TIERS, fitFor, pickWriter, pickHearer, hearModel, pickBackup } from '../shared/local-models.js';
 import { LANG_NAMES, fillLangSelect } from './langs.js';
-import { consentText, consentToSave, consentDefault, consentMode, spokenText, spokenToSave, spokenDefault, pickVoice } from '../shared/consent.js';
+import { consentText, consentToSave, consentDefault, consentMode, spokenText, spokenToSave, spokenDefault, pickVoice, recordingMode } from '../shared/consent.js';
 import * as More from './home-more.js';
 import * as Imports from './home-import.js';
 import * as Sketch from './home-sketch.js';
@@ -237,6 +237,8 @@ async function meetings(arg) {
   page.append(h('div.find-wrap', finder, h('kbd.k-hint', S.platform === 'darwin' ? '⌘ K' : 'Ctrl K')), found, home);
   home.append(imp.cards);
   if (!ready) home.append(welcome());
+  permTip().then((el) => { if (el) home.prepend(el); });
+  backupTip().then((el) => { if (el) home.insertBefore(el, home.querySelector('.welcome') ? home.querySelector('.welcome').nextSibling : home.firstChild); });
   const coming = Cal.comingUp();
   home.append(coming.el, activity());
   const bar = h('div.list-bar');
@@ -245,7 +247,20 @@ async function meetings(arg) {
   content.append(page);
   if (finder.value) finder.run();
   let items = [], filter = (arg && arg.filter) || 'all', newest = true;
+  /* The meeting being recorded right now sits at the top, with its clock
+     running; a click brings its panel forward. */
+  let live = null;
+  const since = (ms) => { const s = Math.max(0, Math.floor((Date.now() - ms) / 1000)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60; return (hh ? hh + ':' + String(mm).padStart(2, '0') : String(mm)) + ':' + String(ss).padStart(2, '0'); };
+  function liveRow(m) {
+    const clock = h('span.live-clock', since(live.started));
+    const open = () => api.meeting.start({}).then((r) => { if (r && r.ok === false) toast(r.message || 'Couldn’t open the panel', true); });
+    return h('div.mrow.live', { tabindex: 0, title: 'Recording now. Click to bring the meeting panel forward.', onclick: open, onkeydown: (e) => { if (e.key === 'Enter') open(); } },
+      h('div.mtile.live', h('i.rec-dot')),
+      h('div.mmain', h('div.mt', m.title || live.title || 'Meeting'), h('div.ms', h('span.tag.red', 'Recording now'), ' ', clock)),
+      h('div.mside', h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); open(); } }, 'Open panel')));
+  }
   function row(m) {
+    if (live && m.id === live.id) return liveRow(m);
     const draft = !m.hasNotes;
     const needs = m.imported && m.imported.status === 'who';
     const stopped = m.imported && ['stopped', 'failed'].includes(m.imported.status);
@@ -269,7 +284,7 @@ async function meetings(arg) {
         pin));
   }
   function draw() {
-    const pinned = items.filter((m) => m.pinned), drafts = items.filter((m) => !m.hasNotes);
+    const pinned = items.filter((m) => m.pinned), drafts = items.filter((m) => !m.hasNotes && !(live && m.id === live.id));
     bar.innerHTML = '';
     const pill = (key, label, n) => h('button.fpill' + (filter === key ? '.on' : ''), { onclick: () => { filter = key; draw(); } }, label, n ? h('span', String(n)) : null);
     bar.append(pill('all', 'All meetings', items.length), pill('pinned', 'Pinned', pinned.length), pill('drafts', 'Drafts', drafts.length), h('div.grow'),
@@ -287,15 +302,30 @@ async function meetings(arg) {
       return;
     }
     let day = null;
+    const now = live && items.find((m) => m.id === live.id);
+    if (now && filter === 'all') list.append(h('div.day-h.now', h('span', 'Now')), liveRow(now));
     for (const m of shown) {
+      if (now && m.id === now.id) continue;
       const label = dayLabel(m.started);
       if (label !== day) { day = label; list.append(h('div.day-h', h('span', label))); }
       list.append(row(m));
     }
   }
+  live = await api.meeting.current().catch(() => null);
   items = await api.meetings.list('');
   coming.setMeetings(items);
   draw();
+  /* A meeting starting or stopping redraws the list; the clock ticks. */
+  const offState = api.meeting.onState(async () => {
+    if (!page.isConnected) { offState(); return; }
+    live = await api.meeting.current().catch(() => null);
+    items = await api.meetings.list('');
+    draw();
+  });
+  const tick = setInterval(() => {
+    if (!page.isConnected) { clearInterval(tick); return; }
+    if (live) for (const c of page.querySelectorAll('.live-clock')) c.textContent = since(live.started);
+  }, 1000);
 }
 /* This week at a glance; "View activity" opens the full numbers. */
 function activity() {
@@ -352,6 +382,67 @@ function welcome() {
       h('div.step', h('b', '3 · TRY DICTATION'), h('span', 'Hold ', h('kbd.talk-key', keyLabel()), ' and talk in any app. Let go and the words appear.'),
         h('div.row', { style: 'gap:8px' }, h('button.btn.sm', { onclick: () => go('dictation') }, 'Dictation'), pressKeyBtn(() => document.querySelectorAll('.talk-key').forEach((k) => { k.textContent = keyLabel(); }), 'Change key')))));
 }
+/* A permission that worked before is off now: on the Mac, an update of the
+   (not yet Developer ID signed) app leaves the switch with the old version.
+   One click clears it and asks again. Dismissed per version. */
+async function permTip() {
+  if (S.platform !== 'darwin' || S.permTipFor === S.version) return null;
+  const p = await api.perms.get().catch(() => null);
+  if (!p) return null;
+  const sound = S.soundGranted && p.screen !== 'granted', typing = S.typingGranted && !p.accessibility;
+  if (!sound && !typing) return null;
+  const what = sound && typing ? 'the computer’s sound (the other side of your calls) and dictation typing are' : sound ? 'the computer’s sound (the other side of your calls) is' : 'dictation typing is';
+  const fix = h('button.btn.green.sm', { onclick: async () => {
+    fix.disabled = true;
+    for (const k of [sound && 'screen', typing && 'accessibility'].filter(Boolean)) {
+      const r = await api.perms.renew(k).catch(() => ({ ok: false }));
+      if (!r.ok && !r.already) { toast(r.message || 'Couldn’t clear it: in System Settings, remove Cocoon Notes with − and add it again with +', true); api.perms.ask(k); }
+    }
+    card.querySelector('p').textContent = 'Now switch on Cocoon Notes in the window that opened. If macOS asks to Quit & Reopen, choose it, unless a meeting is recording: then pick Later and reopen the app after it.';
+    fix.remove();
+  } }, 'Fix it for me');
+  const card = h('div.backup-tip.warn-tip',
+    h('div', h('b', 'macOS switched off a permission after the update'),
+      h('p', 'Right now ' + what + ' off. macOS keeps the switch for the old version until Cocoon Notes is signed with its developer certificate. Fix it for me clears the old switch so you only turn it on again.')),
+    h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, fix,
+      h('button.btn.ghost.sm', { onclick: async () => { await save({ permTipFor: S.version }); card.remove(); } }, 'Not now')));
+  return card;
+}
+
+/* Suggested once, after setup: a backup offline model. If the internet
+   drops in a meeting it hears on this computer, and the lines it heard are
+   heard again by the usual model once the connection is back. */
+async function backupTip() {
+  if (S.backupTipDone || S.hear === 'local' || (S.whisperDownloaded || []).length) return null;
+  const info = await api.models.sysInfo().catch(() => ({}));
+  const m = pickBackup((info.totalMem || 0) / 2 ** 30, S.lang);
+  if (!m) return null;
+  const size = m.gb >= 1 ? m.gb.toFixed(1) + ' GB' : Math.round(m.gb * 1000) + ' MB';
+  const state = h('span.hint');
+  const files = {};
+  const go = h('button.btn.green.sm', { onclick: async () => {
+    go.disabled = later.disabled = true;
+    state.textContent = 'Downloading…';
+    const off = api.models.onProgress((p) => {
+      if (p.kind !== 'whisper' || p.model !== m.id || !p.file) return;
+      files[p.file] = [p.status === 'done' ? (files[p.file] || [0, 0])[1] : p.loaded || 0, p.total || (files[p.file] || [0, 0])[1]];
+      const [a, b] = Object.values(files).reduce((s, [x, y]) => [s[0] + x, s[1] + y], [0, 0]);
+      if (b) state.textContent = 'Downloading… ' + Math.min(99, Math.round((a / b) * 100)) + '%';
+    });
+    const r = await api.models.whisperDownload(m.id).catch((e) => ({ ok: false, message: String(e.message || e) }));
+    off();
+    if (r.ok) {
+      await save({ backupTipDone: true, backupHear: m.id, offlineBackup: true });
+      card.replaceWith(h('div.backup-tip.done', h('b', m.name + ' is ready as your backup. '), h('span', 'If the internet drops in a meeting, it takes over until you’re back online.')));
+    } else { state.textContent = r.message || 'The download didn’t finish. Try again later from Models.'; go.disabled = later.disabled = false; }
+  } }, 'Download ' + m.name + ' (' + size + ')');
+  const later = h('button.btn.ghost.sm', { onclick: async () => { await save({ backupTipDone: true }); card.remove(); toast('You can add a backup any time in Models › Library'); } }, 'Not now');
+  const card = h('div.backup-tip',
+    h('div', h('b', 'Add a backup for when the internet drops'),
+      h('p', 'Download a model that runs on this computer. If the Wi-Fi or mobile data drops during a meeting, it keeps transcribing, and those lines are heard again properly once you’re back online. ' + (m.langs === 'en' ? '' : 'Offline models are weaker on Sinhala, so it keeps the meeting going rather than matching Cocoon Cloud.'))),
+    h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, go, later, state));
+  return card;
+}
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 /* A meeting's consent record (panel-consent.js): a tag by the date, and
@@ -360,6 +451,7 @@ const CONSENT_TAG = {
   agreed: ['green', 'Everyone agreed'], 'no-objection': ['green', 'Nobody objected'],
   'kept-going': ['amber', 'Kept going after a no'], objected: ['red', 'Someone may have said no'],
   listening: ['green', 'Nobody objected'], 'not-announced': ['amber', 'Not announced'], skipped: ['', 'Consent check skipped'],
+  'no-recording': ['amber', 'Recording stopped after a no'],
 };
 const CONSENT_HOW = { spoken: 'Said out loud by Cocoon Notes', said: 'You said it', chat: 'Copied for the chat', told: 'You marked it as told' };
 function consentRecord(c) {
@@ -372,7 +464,8 @@ function consentRecord(c) {
     (c.replies || []).length
       ? h('ul', (c.replies || []).map((r) => h('li', h('span.hint', at(r.t || 0) + ' '), h('b', (r.who || 'Someone') + ': '), '“' + r.text + '”', r.said === 'no' ? h('span.no', ' sounded like no') : r.said === 'yes' ? h('span.yes', ' sounded like yes') : null)))
       : a ? h('p.hint', 'No replies were heard in the minute after.') : null,
-    c.decidedBy === 'you' ? h('p.hint', c.outcome === 'agreed' ? 'You marked that everyone agreed.' : 'You chose to keep going.') : null,
+    c.recording ? h('p.hint', 'Recording when it was announced: ' + ({ off: 'none', brief: 'kept until 5 minutes after, then deleted', keep: 'kept as a recording' })[c.recording] + '.') : null,
+    c.decidedBy === 'you' ? h('p.hint', c.outcome === 'agreed' ? 'You marked that everyone agreed.' : c.outcome === 'no-recording' ? 'You stopped the recording and kept taking notes.' : 'You chose to keep going.') : null,
     h('p.hint', 'Read from the transcript, so it can miss or mishear a reply.'));
   const tag = h('button.tag.consent-tag' + (color ? '.' + color : ''), { type: 'button', title: 'Consent at the start: show what was said', onclick: () => box.classList.toggle('hidden') }, word);
   return { tag, box };
@@ -381,6 +474,20 @@ function consentRecord(c) {
 /* Settings › Meetings: consent at the start. */
 function consentSettings() {
   const spoken = h('textarea', { rows: 3, value: spokenText(S), onchange: (e) => { const v = spokenToSave(e.target.value); save({ consent: { spoken: v } }); if (!v) e.target.value = spokenDefault(S); } });
+  const chat = h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } });
+  /* Recording or not: the default messages say which, so they change with it. */
+  const rec = select(recordingMode(S), {
+    off: 'No recording',
+    brief: 'Until 5 minutes after, to fix lines',
+    keep: 'Keep a recording (WAV)',
+  }, async (v) => {
+    const was = { spoken: spokenText(S), chat: consentText(S) };
+    const follow = { spoken: was.spoken === spokenDefault(S), chat: was.chat === consentDefault(S) };
+    await save({ recording: v });
+    if (follow.spoken) spoken.value = spokenDefault(S);
+    if (follow.chat) chat.value = consentDefault(S);
+    if (!follow.spoken || !follow.chat) toast('Your own consent wording stays as you wrote it: check it still says whether you record.');
+  });
   const tryBtn = h('button.btn.sm', { onclick: async () => {
     if (!('speechSynthesis' in window)) return;
     if (speechSynthesis.speaking) { speechSynthesis.cancel(); tryBtn.textContent = 'Try it'; return; }
@@ -392,13 +499,14 @@ function consentSettings() {
     speechSynthesis.speak(u);
   } }, 'Try it');
   return h('div', null,
+    setrow('Recording', 'No recording: the sound is held only while it’s turned into words, a few seconds at a time. Until 5 minutes after: it’s kept on this computer, locked with a key only the app holds, so you can hear any line again in another language; then it’s deleted. Keep a recording: the same, and when the meeting ends it’s also saved as a WAV in the meeting’s folder (about 115 MB an hour). The consent messages below say which one you chose.', rec),
     setrow('Consent at the start', 'When notes start, the panel asks you to tell everyone, or says it out loud for you. Then it listens for a minute: if someone says no, it asks whether to stop and delete the meeting or keep going. What happened is kept with the meeting.',
       select(consentMode(S), { remind: 'Remind me', speak: 'Say it for me', off: 'Off' }, (v) => save({ consent: { mode: v } }))),
     h('label.field', { style: 'margin-top:10px' }, h('span', 'What it says out loud'), spoken),
     h('div.row', { style: 'gap:8px;margin-top:6px;align-items:center' }, tryBtn,
       h('span.hint', 'It plays through your speakers, so the call hears it. On headphones only you do: tell them yourself.')),
     h('label.field', { style: 'margin-top:12px' }, h('span', 'Consent message for the chat (copied from the panel)'),
-      h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } })),
+      chat),
     h('p.hint', 'Left as they are, both follow your engines: they mention an AI service unless both hearing and writing run on this computer. Recording laws differ by country. Tell people you’re taking notes, and get consent where it’s needed.'));
 }
 
@@ -438,7 +546,16 @@ async function detail(arg) {
     if (name === 'insights') body.append(More.insightsPane(id, () => !!notes));
   };
   for (const [t, label] of [['notes', 'Notes'], ['insights', 'Insights'], ['transcript', 'Transcript'], ['mine', 'My notes'], ['pictures', 'Pictures']]) tabs.append(h('button', { 'data-t': t, onclick: () => show(t) }, label));
-  page.append(tabs, body);
+  const recSlot = h('div');
+  const showRecording = () => {
+    recSlot.innerHTML = '';
+    if (!m.recordingFile || m.source) return;
+    const src = 'app://meetings/' + [id, ...String(m.recordingFile).split('/')].map(encodeURIComponent).join('/');
+    recSlot.append(h('div.rec-file', h('span.hint', 'Recording'), h('audio', { controls: true, preload: 'metadata', src }),
+      h('button.btn.ghost.sm', { onclick: () => api.meeting.reveal(id) }, 'Show in folder')));
+  };
+  showRecording();
+  page.append(recSlot, soundBar(), tabs, body);
   content.append(page);
   const tabFor = arg && ['notes', 'insights', 'transcript', 'mine', 'pictures'].includes(arg.tab) ? arg.tab : 'notes';
   show(tabFor);
@@ -514,6 +631,61 @@ async function detail(arg) {
     return box;
   }
   function fname(ext) { return (title.value || 'Meeting notes').replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' ' + (m.started || '').slice(0, 10) + '.' + ext; }
+  /* The meeting's sound, kept until 5 minutes after it ends (sound.js):
+     hear it again from any line, in another language, or save a copy. */
+  function soundBar() {
+    const bar = h('div.sound-bar.hidden');
+    (async () => {
+      const st = await api.sound.status(id).catch(() => null);
+      if (!st || !st.kept || st.live || !page.isConnected) return;   // while it runs, the panel does this
+      const ends = Date.now() + (st.left || 0);
+      const left = h('b');
+      const tick = () => { const s = Math.max(0, Math.round((ends - Date.now()) / 1000)); left.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+      tick();
+      const timer = setInterval(() => { if (!page.isConnected) { clearInterval(timer); return; } tick(); }, 1000);
+      const opts = {};
+      for (const raw of String(m.transcript || '').split('\n')) {
+        const x = raw.match(/^\[(\d+):(\d{2})\]\s+([^:\n]{1,80}?):\s?(.*)$/);
+        if (!x) continue;
+        const t = String(Number(x[1]) * 60 + Number(x[2]));
+        if (!(t in opts)) opts[t] = x[1] + ':' + x[2] + '  ' + x[3] + ': ' + x[4].slice(0, 40) + (x[4].length > 40 ? '…' : '');
+      }
+      if (!Object.keys(opts).length) return;
+      const from = select(Object.keys(opts)[0], opts, () => {}, { 'aria-label': 'From this line' });
+      from.style.maxWidth = '300px';
+      const lang = langSelect(m.lang || S.lang, () => {}, {});
+      lang.style.maxWidth = '240px';
+      const msg = h('span.hint');
+      const again = h('button.btn.green.sm', { onclick: async () => {
+        again.disabled = true; msg.textContent = 'Hearing it again…';
+        const r = await api.sound.rehear({ id, from: Number(from.value), lang: lang.value }).catch((e) => ({ ok: false, message: String(e.message || e) }));
+        again.disabled = false;
+        if (!r.ok) { msg.textContent = r.message; return; }
+        m = await api.meeting.get(id);
+        if (current === 'transcript') show('transcript');
+        msg.innerHTML = '';
+        msg.append(r.changed + ' of ' + r.total + ' lines heard again' + (r.failed ? ', ' + r.failed + ' couldn’t be' + (r.why ? ' (' + r.why + ')' : '') : '') + '. ',
+          r.changed ? h('button.btn.sm', { onclick: rewrite }, 'Rewrite the notes') : '');
+      } }, 'Hear again');
+      async function rewrite(e) {
+        e.currentTarget.disabled = true; msg.textContent = 'Writing the notes again…';
+        const r = await api.meeting.notes({ id, template: m.template || S.template });
+        if (!r.ok) { msg.textContent = r.message || 'Couldn’t write the notes'; return; }
+        notes = r.notes; msg.textContent = 'The notes are written again from the new transcript.'; show('notes');
+      }
+      const keep = m.recordingFile ? null : h('button.btn.ghost.sm', { title: 'Your microphone and the computer’s sound, mixed, as a WAV file in this meeting’s folder', onclick: async () => {
+        const r = await api.sound.save(id).catch((e) => ({ ok: false, message: String(e.message || e) }));
+        toast(r.ok ? 'Saved as ' + r.name + ' in the meeting’s folder' : r.message, !r.ok);
+        if (r.ok) { m.recordingFile = r.rel; showRecording(); keep.remove(); }
+      } }, 'Save a copy (WAV)');
+      bar.append(h('div', m.recordingFile ? 'The recording stays in the meeting’s folder. Its locked working copy is deleted in ' : 'The meeting’s sound is kept for ', left, m.recordingFile ? '. Until then, wrong language from some point? Hear it again from' : ' more, then deleted. Wrong language from some point? Hear it again from'),
+        h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, from, h('span', 'in'), lang, again, keep), msg);
+      bar.classList.remove('hidden');
+      const offProg = api.sound.onProgress((e) => { if (!page.isConnected) { offProg(); return; } if (e.id === id) msg.textContent = 'Heard ' + e.done + ' of ' + e.total + '…'; });
+      const offGone = api.sound.onGone((e) => { if (!page.isConnected) { offGone(); return; } if (e.id === id) { bar.remove(); offGone(); } });
+    })();
+    return bar;
+  }
   function transcriptPane() {
     const pre = h('div.transcript-view');
     const lines = m.transcript.split('\n').filter(Boolean);
@@ -680,6 +852,17 @@ async function models(arg) {
   if (S.hear === 'cocoon' || S.hear === 'elevenlabs') {
     page.append(h('div.settings', setrow('Live words', 'Words appear as people speak, and settle into lines when they pause. In Sinhala and the mix, Cocoon Cloud also hears each line again more carefully and tidies it a few seconds later. Off: lines arrive every few seconds instead.',
       toggle(S.liveWords !== false, (v) => save({ liveWords: v })))));
+  }
+  if (S.hear !== 'local') {
+    const have = S.whisperDownloaded || [];
+    const opts = {};
+    for (const id of have) { const m = anyHear(id); opts[id] = m ? m.name : id.split('/').pop(); }
+    const pick = have.includes(S.backupHear) ? S.backupHear : have.includes(S.whisperModel) ? S.whisperModel : have[0];
+    page.append(h('div.settings', setrow('Backup when the internet drops',
+      have.length ? 'If the connection drops or Cocoon Cloud can’t answer during a meeting, this model hears on this computer. Those lines are heard again by ' + ((HEAR[S.hear] || {}).name || 'your usual model') + ' once you’re back online.'
+        : 'Download a hearing model in the library and it takes over when the internet drops, so the meeting keeps going.',
+      have.length ? h('div.row', { style: 'gap:8px;align-items:center' }, select(pick, opts, (v) => save({ backupHear: v })), toggle(S.offlineBackup !== false, (v) => save({ offlineBackup: v })))
+        : h('button.btn.sm', { onclick: toLibrary('hear') }, 'Open the library'))));
   }
   page.append(h('div.ok-box', 'Sinhala and Tamil: Gemini (through Cocoon Cloud or your own key) is clearly the best today. Gemini Transcribe 1 is used for English only, because Google’s list of its languages doesn’t include Sinhala or Tamil yet.'));
   page.append(h('h2.section', 'Writing (notes, dictation clean-up, questions)'));
@@ -1236,6 +1419,8 @@ async function settingsView(arg) {
     setrow('While a meeting runs, show', 'Just record: no lines, questions or insight cards while you talk, only that it’s recording, like a plain recorder. The transcript, notes and insights appear when you stop. Switch any time at the top of the panel.',
       select(S.meetingView || 'transcript', { transcript: 'The transcript, as people speak', quiet: 'Just record: results when it ends' }, (v) => save({ meetingView: v }))),
     setrow('Privacy mode', 'On: the meeting panel, the pill and the dictation bar stay out of screen shares, recordings and screenshots, even of your whole screen, so only you see your notes and insights. Off: they show like any other window. Either way, the app’s own screenshots of the call leave them out. Switch it any time with the eye in the panel.', toggle(S.hideFromShare, (v) => save({ hideFromShare: v }))),
+    setrow('See-through in privacy mode', 'While privacy mode is on, the meeting panel fades so the call behind it shows through. It turns solid when you point at it or type in it.',
+      select(String(S.privacyFade ?? 80), { 100: 'Off: solid', 90: 'Slightly', 80: 'See-through', 65: 'Very see-through' }, (v) => save({ privacyFade: Number(v) }))),
     setrow('Keep the panel on top', '', toggle(S.panelPinned, (v) => save({ panelPinned: v }))),
     setrow('Panel side', '', select(S.panelSide, { right: 'Right', left: 'Left' }, (v) => save({ panelSide: v }))),
     consentSettings()));
@@ -1375,8 +1560,16 @@ async function settingsView(arg) {
   const perm = h('div.card#perms',
     setrow('Microphone', 'Your side of the meeting, and dictation.', h('div.row', pstate(perms.mic), perms.mic !== 'granted' ? h('button.btn.sm', { onclick: async () => { await api.perms.ask('mic'); go('settings', { focus: 'perms' }); } }, 'Allow') : null)));
   if (mac) {
-    perm.append(setrow('Screen & system audio recording', 'Hears the other side of the call, and takes screenshots. Nothing is recorded until you start a meeting.', h('div.row', pstate(perms.screen), perms.screen !== 'granted' ? h('button.btn.sm', { onclick: () => api.perms.ask('screen') }, 'Open setting') : null)));
-    perm.append(setrow('Accessibility', 'Types your dictation and hears the talk key.', h('div.row', pstate(perms.accessibility), !perms.accessibility ? h('button.btn.sm', { onclick: () => api.perms.ask('accessibility') }, 'Allow') : null)));
+    /* Was on before and isn't now: an update left the old build's switch. */
+    const renew = (kind) => h('button.btn.green.sm', { title: 'Clears the switch macOS kept for the old version and asks again', onclick: async () => {
+      const r = await api.perms.renew(kind).catch(() => ({ ok: false }));
+      toast(r.already ? 'It’s working now' : r.ok ? 'Now switch on Cocoon Notes in the window that opened' : (r.message || 'Couldn’t clear it: remove Cocoon Notes with − and add it again with +'), !r.ok && !r.already);
+      setTimeout(() => go('settings', { focus: 'perms' }), 1500);
+    } }, 'Fix it for me');
+    perm.append(setrow('Screen & system audio recording', 'Hears the other side of the call, and takes screenshots. Nothing is recorded until you start a meeting.' + (perms.screen !== 'granted' && S.soundGranted ? ' It was on before: after an update macOS keeps the switch for the old version.' : ''),
+      h('div.row', pstate(perms.screen), perms.screen !== 'granted' ? renew('screen') : null, perms.screen !== 'granted' ? h('button.btn.sm', { onclick: () => api.perms.ask('screen') }, 'Open setting') : null)));
+    perm.append(setrow('Accessibility', 'Types your dictation and hears the talk key.' + (!perms.accessibility && S.typingGranted ? ' It was on before: after an update macOS keeps the switch for the old version.' : ''),
+      h('div.row', pstate(perms.accessibility), !perms.accessibility ? renew('accessibility') : null, !perms.accessibility ? h('button.btn.sm', { onclick: () => api.perms.ask('accessibility') }, 'Allow') : null)));
   }
   page.append(h('h2.section', 'Permissions'), perm);
 
@@ -1404,7 +1597,7 @@ async function settingsView(arg) {
 
   const POLICY = 'https://mycocoon.life/privacy#notes';
   page.append(h('h2.section', 'Privacy'), h('div.card.privacy-card',
-    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. The sound of a live meeting isn’t saved, and the app sends Cocoon no analytics.'),
+    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. A meeting’s sound is kept as you choose in Settings › Meetings › Recording: not at all, until 5 minutes after it ends (locked with a key that exists only in the app’s memory, then deleted), or as a recording in the meeting’s folder. The app sends Cocoon no analytics.'),
     h('p', h('b', 'Who hears the audio is your choice. '), 'A model on this computer: nothing leaves it. Your own key: it goes straight to that service. Cocoon Cloud: it passes to our AI providers to be transcribed and written up, and isn’t stored.'),
     h('p', h('b', 'Cocoon keeps only what Cocoon Cloud needs: '), 'your email, name, access code and how many meetings you start each day. Your keys and calendar link stay encrypted on this computer.'),
     h('p.hint', 'Tell people when you’re taking notes. ', h('a', { href: POLICY, target: '_blank' }, 'Read the privacy policy'))));

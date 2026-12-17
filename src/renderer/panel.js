@@ -23,7 +23,7 @@ import { Track, Chunker, wav, RATE } from './audio.js';
 import { LiveStream } from './live.js';
 import { Room, parsePeople, uniquePeople, NEW, SURE } from './speakers.js';
 import { followLook, brandEl } from './look.js';
-import { consentText } from '../shared/consent.js';
+import { consentText, recordingMode } from '../shared/consent.js';
 import { createConsent } from './panel-consent.js';
 import { offScript, offLanguage, englishInLocalLetters } from '../shared/script-check.js';
 const misheardText = (text, lang) => offScript(text, lang) || englishInLocalLetters(text, lang);
@@ -93,6 +93,18 @@ const consent = createConsent({
     if (l.counted) { const v = room.get(l.voice); if (v) v.lines--; l.counted = false; relabel(); }
     l.el.classList.add('gone');
     setTimeout(() => l.el.remove(), 900);
+  },
+  /* Someone minded the recording: delete the meeting's kept sound now and
+     keep no more of it. The notes go on. */
+  recordingOn: () => soundOn(),
+  noRecording: async () => {
+    if (!M) return false;
+    const r = await api.sound.forget(M.id).catch(() => ({ ok: false }));
+    if (!r.ok) return false;
+    M.soundMode = 'off';
+    for (const t of Object.values(tracks)) { t.sbuf = null; t.sn = 0; }
+    for (const l of lines) { const te = l.el && l.el.querySelector('.t'); if (te) te.removeAttribute('title'); }
+    return true;
   },
   /* Someone said no and you chose Stop and delete. */
   discard: async () => {
@@ -196,9 +208,16 @@ function audioOff(off) {
       h('ol', {},
         h('li', {}, 'Open System Settings › Privacy & Security › Screen & System Audio Recording.'),
         h('li', {}, 'Turn on Cocoon Notes.'),
-        h('li', {}, 'Already on? After an update macOS keeps the switch for the old version: select Cocoon Notes, remove it with −, add it again with +.'),
-        h('li', {}, 'Close this panel and open it again.')),
-      h('div.row', {}, h('button.btn.sm', { onclick: () => api.perms.ask('screen') }, 'Open the setting'), h('button.btn.ghost.sm', { onclick: () => startSystem() }, 'Try again')));
+        h('li', {}, 'Already on? After an update macOS keeps the switch for the old version. Fix it for me clears that, so you only switch it on again.'),
+        h('li', {}, 'If macOS asks to Quit & Reopen, pick Later and press Try again. Still mic only? It works from your next meeting once you reopen the app.')),
+      h('div.row', {}, h('button.btn.green.sm', { onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        const r = await api.perms.renew('screen').catch(() => ({ ok: false }));
+        b.disabled = false;
+        if (r.already) { startSystem(); return; }
+        toast(r.ok ? 'Now switch on Cocoon Notes in the window that opened, then press Try again.' : (r.message || 'Couldn’t clear it: remove Cocoon Notes with − and add it again with +.'), !r.ok);
+        if (!r.ok) api.perms.ask('screen');
+      } }, 'Fix it for me'), h('button.btn.sm', { onclick: () => api.perms.ask('screen') }, 'Open the setting'), h('button.btn.ghost.sm', { onclick: () => startSystem() }, 'Try again')));
   } else {
     box.append(h('p', {}, 'Cocoon Notes couldn’t capture the computer’s sound, so only your microphone is used. Check that the call plays through this computer’s speakers or headphones, then try again.'),
       h('div.row', {}, h('button.btn.sm', { onclick: () => startSystem() }, 'Try again')));
@@ -230,6 +249,7 @@ function makeTrack(who, stream) {
   }
   t.track = new Track(stream, (pcm, rms) => {
     if (state !== 'live') return;
+    if (soundOn()) keepFrame(t, pcm);
     let speaking;
     if (t.live && !t.live.failed) { speaking = t.live.push(pcm, rms, t.clock); t.clock += 0.1; }
     else speaking = t.chunker.push(pcm, rms);
@@ -240,6 +260,38 @@ function makeTrack(who, stream) {
   t.chunker.t = t.from = t.clock = elapsed();
   if (t.live) t.live.start(t.clock);
   return t;
+}
+
+/* The meeting's sound, a second at a time, to the main process (sound.js),
+   which keeps it locked until 5 minutes after the meeting so any line can
+   be heard again. Each input keeps its own clock in meeting time. */
+/* Off, until 5 minutes after, or kept as a recording: as the meeting began
+   (Settings › Meetings › Recording), or off once you chose notes only. */
+const soundOn = () => !!(M && settings && (M.soundMode || recordingMode(settings)) !== 'off');
+const soundKept = () => soundOn() && (state === 'live' || state === 'paused');
+function keepFrame(t, pcm) {
+  if (t.sclock == null) t.sclock = t.from;
+  if (!t.sbuf) { t.sbuf = []; t.sn = 0; t.sat = t.sclock; }
+  const i16 = new Int16Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) i16[i] = Math.max(-1, Math.min(1, pcm[i])) * 0x7fff;
+  t.sbuf.push(i16); t.sn += i16.length;
+  t.sclock += pcm.length / RATE;
+  if (t.sn >= RATE) flushSound(t);
+}
+function flushSound(t) {
+  if (!t.sbuf || !t.sn || !M) { t.sbuf = null; t.sn = 0; return; }
+  const out = new Int16Array(t.sn);
+  let o = 0;
+  for (const f of t.sbuf) { out.set(f, o); o += f.length; }
+  api.sound.write({ id: M.id, who: t.who, at: t.sat, pcm: out });
+  t.sbuf = null; t.sn = 0;
+}
+/* A line's own sound back from the kept recording, as the panel hears it. */
+const lineFrom = (l) => (l.sFrom != null ? l.sFrom : l.t);
+const canKeep = (l) => soundKept() && !l.gone && (l.dur || 0) >= 0.4;
+async function soundOf(l) {
+  const p = await api.sound.read({ id: M.id, who: l.who, from: lineFrom(l), to: lineFrom(l) + l.dur }).catch(() => null);
+  return p && p.length ? Float32Array.from(p, (x) => x / 0x7fff) : null;
 }
 
 /* ── live words ── */
@@ -319,6 +371,7 @@ async function liveFinal(who, seg) {
     settle(l);
     const p = all.length > 1 && l.part;
     const pcm = p ? seg.pcm.subarray(Math.floor(p.from * RATE), Math.min(seg.pcm.length, Math.ceil(p.to * RATE))) : seg.pcm;
+    l.sFrom = seg.t0 + (p ? p.from : 0); l.dur = pcm.length / RATE;
     /* Each piece hears only its own voice, in the time the line has left. */
     offerSwitch(l, pcm, line.switchUntil);
     if (wantRefine()) refineLater(l, pcm);
@@ -439,18 +492,28 @@ function endSwitch(line) {
 }
 function langPop(line, anchor) {
   const pop = $('namePop');
-  if (!line.switchable || line.gone) return;
+  if (!(line.switchable || canKeep(line)) || line.gone) return;
   if (popFor === line && pop.dataset.kind === 'lang' && !pop.classList.contains('hidden')) { closePop(); return; }
   popFor = line; pop.dataset.kind = 'lang';
   pop.innerHTML = '';
-  const left = Math.max(0, line.switchUntil - Date.now());
-  const bar = h('div.tbar');
-  bar.style.setProperty('--from', String(left / SWITCH_MS));
-  bar.style.animationDuration = left + 'ms';
-  pop.append(h('div.h', {}, line.rehearing ? 'Hearing it again in ' + shortName(line.lang) + '…' : 'Heard as ' + shortName(line.lang) + '. Hear this line in:'), bar);
+  line.lang = line.lang || $('lang').value;
+  pop.append(h('div.h', {}, line.rehearing ? 'Hearing it again in ' + shortName(line.lang) + '…' : 'Heard as ' + shortName(line.lang) + '. Hear this line in:'));
+  /* Only the last 20 seconds' sound is held when the meeting's isn't kept. */
+  if (line.switchable && !canKeep(line)) {
+    const left = Math.max(0, line.switchUntil - Date.now());
+    const bar = h('div.tbar');
+    bar.style.setProperty('--from', String(left / SWITCH_MS));
+    bar.style.animationDuration = left + 'ms';
+    pop.append(bar);
+  }
   const quick = QUICK_LANGS.includes($('lang').value) ? QUICK_LANGS : [$('lang').value, ...QUICK_LANGS];
-  let all = null;
-  const go = (c) => { const rest = all && all.checked; closePop(); if (rest && $('lang').value !== c) { $('lang').value = c; $('lang').dispatchEvent(new Event('change')); } rehear(line, c); };
+  let all = null, after = null;
+  const go = (c) => {
+    const rest = all && all.checked, more = after && after.checked;
+    closePop();
+    if (rest && $('lang').value !== c) { $('lang').value = c; $('lang').dispatchEvent(new Event('change')); }
+    if (more) rehearFrom(line, c); else rehear(line, c);
+  };
   for (const c of quick) {
     const now = c === line.lang;
     pop.append(h('button.opt', { type: 'button', disabled: now || !!line.rehearing, onclick: () => go(c) }, langLabel(c), h('small', {}, now ? '✓ now' : '')));
@@ -460,6 +523,10 @@ function langPop(line, anchor) {
   more.disabled = !!line.rehearing;
   more.addEventListener('change', () => { if (more.value) go(more.value); });
   pop.append(more);
+  if (canKeep(line)) {
+    after = h('input', { type: 'checkbox' });
+    pop.append(h('label', {}, after, 'And every line after this one'));
+  }
   all = h('input', { type: 'checkbox' });
   pop.append(h('label', {}, all, 'Also for the rest of the meeting'));
   pop.classList.remove('hidden');
@@ -468,8 +535,10 @@ function langPop(line, anchor) {
   pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
   (pop.querySelector('button.opt:not([disabled])') || more).focus();
 }
-async function rehear(line, lang) {
-  if (!line.pcm || line.gone || line.rehearing) return;
+async function rehear(line, lang, quiet) {
+  if (line.gone || line.rehearing) return false;
+  if (!line.pcm && canKeep(line)) line.pcm = await soundOf(line);
+  if (!line.pcm || line.gone || line.rehearing) return false;
   const was = { lang: line.lang, langSet: line.langSet };
   line.rehearing = true; rehearN++;
   line.lang = lang; line.langSet = true;          // a second hearing in the old language no longer applies
@@ -477,7 +546,8 @@ async function rehear(line, lang) {
   if (line.chip) line.chip.textContent = shortName(lang) + '…';
   let r;
   try {
-    r = await api.meeting.hear({ wav: wav(line.pcm), who: line.who, prev: line.prevText || '', lang, at: line.t });
+    r = await api.meeting.hear({ wav: wav(line.pcm), who: line.who, prev: line.prevText || '', lang, at: line.t, purpose: quiet ? 'refine' : undefined });
+    if (r && r.ok && r.engine === 'none') r = { ok: false, message: r.note || 'no answer' };
   } catch (e) { r = { ok: false, message: String(e.message || e) }; }
   line.rehearing = false; rehearN--;
   line.el.classList.remove('rehearing');
@@ -494,11 +564,39 @@ async function rehear(line, lang) {
     dockPush();
   } else {
     line.lang = was.lang; line.langSet = was.langSet;
-    toast(r && !r.ok ? 'Couldn’t hear that line again: ' + (r.message || r.error || 'no answer') : 'Nothing came back in ' + shortName(lang) + ', so the line stays as it was.', true);
+    if (!quiet) toast(r && !r.ok ? 'Couldn’t hear that line again: ' + (r.message || r.error || 'no answer') : 'Nothing came back in ' + shortName(lang) + ', so the line stays as it was.', true);
   }
   if (line.switchable) { if (line.chip) line.chip.textContent = shortName(line.lang); }
   else { if (line.chip) { line.chip.remove(); line.chip = null; } line.pcm = null; }
+  const heardOk = !!(text && !NOISE.test(text) && !line.gone);
+  if (heardOk && line.committed) commit();
+  return heardOk;
 }
+/* Every line from this one on, heard again from the kept sound: for when
+   the language was wrong for a while. Two at a time. */
+let rehearRun = null;
+async function rehearFrom(first, lang) {
+  if (rehearRun) { toast('Still hearing the earlier lines again', true); return; }
+  const todo = lines.filter((l) => l.t >= first.t && !l.gone && !l.pending && l.text && !l.el.classList.contains('live') && canKeep(l));
+  if (!todo.length) { rehear(first, lang); return; }
+  rehearRun = { n: 0, ok: 0 };
+  toast('Hearing ' + todo.length + (todo.length === 1 ? ' line' : ' lines') + ' again in ' + shortName(lang) + '…');
+  let i = 0;
+  const worker = async () => { while (i < todo.length && M) { const l = todo[i++]; if (await rehear(l, lang, true)) rehearRun.ok++; rehearRun.n++; } };
+  try { await Promise.all([worker(), worker()]); }
+  finally {
+    toast(rehearRun.ok + ' of ' + todo.length + ' lines heard again in ' + shortName(lang) + (rehearRun.ok < todo.length ? '. The rest stay as they were.' : '.'), rehearRun.ok < todo.length);
+    rehearRun = null;
+    commit();
+  }
+}
+/* With the meeting's sound kept, any line's time opens the language choice. */
+$('transcript').addEventListener('click', (e) => {
+  const tEl = e.target.closest('.line .t');
+  if (!tEl || !soundKept()) return;
+  const line = lines.find((l) => l.el === tEl.closest('.line'));
+  if (line && canKeep(line)) { e.stopPropagation(); langPop(line, tEl); }
+});
 
 /* No live words for this input after all: the clip path picks up from the
    first audio that wasn't final. */
@@ -545,6 +643,7 @@ async function hear(job) {
     line.voice = p.voice;
     paint(line);
     const pcm = parts.length === 1 ? clip.pcm : clip.pcm.subarray(Math.floor(p.from * RATE), Math.min(clip.pcm.length, Math.ceil(p.to * RATE)));
+    line.sFrom = clip.t0 + (parts.length === 1 ? 0 : p.from); line.dur = pcm.length / RATE;
     return { line, pcm };
   });
   /* In order, so each piece is heard with the one before it as context. */
@@ -558,8 +657,21 @@ async function transcribe(who, line, pcm) {
   if (!r.ok) {
     if (r.error === 'no_key' || r.error === 'bad_code' || r.error === 'bad_key') alertBox(r.message);
     line.text = '';
-    line.el.querySelector('.txt').textContent = '[couldn’t transcribe this part]';
+    line.pending = false;              // a failed line never holds up the lines after it
+    line.el.classList.remove('pending');
     line.failed = true;
+    /* The connection dropped and nothing on this computer could hear it:
+       the line waits, with its sound, and is heard once you're back. */
+    if (r.error === 'offline' || /^http_5/.test(r.error || '')) {
+      line.waitNet = true;
+      line.el.classList.add('offline', 'wait-net');
+      line.el.querySelector('.txt').textContent = 'No connection. Heard once you’re back online.';
+      holdOffline(line, pcm);
+      if (warned.offline !== 'waiting') {
+        warned.offline = 'waiting';
+        toast('The internet dropped. Lines keep their sound and are heard once you’re back online.' + (hasBackup() ? '' : ' Tip: an offline model in Models keeps hearing meanwhile.'), true);
+      }
+    } else line.el.querySelector('.txt').textContent = '[couldn’t transcribe this part]';
   } else if (!text || /^\[?(inaudible|silence|no speech)\]?\.?$/i.test(text)) {
     removeLine(line);
   } else {
@@ -568,6 +680,18 @@ async function transcribe(who, line, pcm) {
     line.rough = r.engine === 'whisper' && $('lang').value !== 'en';
     line.el.classList.remove('pending');
     line.el.classList.toggle('rough', line.rough);
+    /* No internet: the backup offline model heard it. Once the connection
+       is back, the usual model hears those lines again. */
+    line.offline = !!r.backup;
+    line.el.classList.toggle('offline', line.offline);
+    if (r.backup) {
+      if (r.why !== 'quota') holdOffline(line, pcm);
+      if (warned.offline !== r.why) { warned.offline = r.why; toast(OFFLINE_SAY[r.why] ? OFFLINE_SAY[r.why](r.backup) : OFFLINE_SAY.offline(r.backup)); }
+    } else {
+      if (warned.offline && warned.offline !== 'quota') toast(warned.offline === 'waiting' ? 'Back online. The lines that waited are being heard now.' : 'Back online. The lines heard offline are being heard again.');
+      warned.offline = false;
+      catchUp();
+    }
     line.el.querySelector('.txt').textContent = text;
     if (t) t.prev = text.slice(-300);
     dedupe(line);
@@ -575,6 +699,75 @@ async function transcribe(who, line, pcm) {
   }
   scroll();
 }
+/* The backup offline model (engines.js) hears while the internet is down.
+   Its lines keep their sound, up to 45 minutes of it, and are heard again
+   by the usual model once a clip gets through. */
+const OFFLINE_SAY = {
+  offline: (name) => 'The internet dropped, so ' + name + ' is hearing on this computer. Those lines are heard again once you’re back online.',
+  server: (name) => 'Cocoon Cloud isn’t answering, so ' + name + ' is hearing on this computer for now.',
+  quota: (name) => 'That’s today’s Cocoon Cloud use, so ' + name + ' is hearing on this computer for the rest of the meeting.',
+};
+const offlineLines = [];
+let catchingUp = false;
+/* With the meeting's sound kept, a held line reads its sound back from it
+   (no limit); without, up to 45 minutes stay in memory. */
+const fromKept = (l) => soundOn() && (l.dur || 0) >= 0.4;
+const hasBackup = () => !!(settings && settings.offlineBackup !== false && settings.hear !== 'local' && (settings.whisperDownloaded || []).length);
+function holdOffline(line, pcm) {
+  if (offlineLines.some((x) => x.line === line)) return;
+  if (fromKept(line)) { offlineLines.push({ line, pcm: null }); return; }
+  let held = offlineLines.reduce((n, x) => n + (x.pcm ? x.pcm.length : 0), 0);
+  while (held + pcm.length > 45 * 60 * RATE) {
+    const i = offlineLines.findIndex((x) => x.pcm);
+    if (i < 0) break;
+    held -= offlineLines[i].pcm.length;
+    letGo(offlineLines.splice(i, 1)[0].line);
+  }
+  offlineLines.push({ line, pcm });
+}
+/* A line whose sound is gone: what the offline model heard stays; a line
+   nobody heard says so. */
+function letGo(line) {
+  if (!line.waitNet) return;
+  line.waitNet = false;
+  line.el.classList.remove('wait-net', 'offline');
+  line.el.querySelector('.txt').textContent = '[couldn’t transcribe this part]';
+}
+let lastCatchUp = 0;
+async function catchUp() {
+  if (catchingUp) return;
+  catchingUp = true;
+  try {
+    while (offlineLines.length && M) {
+      lastCatchUp = Date.now();
+      const { line } = offlineLines[0];
+      if (line.gone || !line.el.isConnected) { offlineLines.shift(); continue; }
+      const pcm = offlineLines[0].pcm || (fromKept(line) ? await soundOf(line) : null);
+      if (!pcm) { offlineLines.shift(); letGo(line); continue; }   // the sound was deleted (notes only)
+      /* The careful pass: it never falls back to the offline model, so a
+         failure just means still offline. */
+      const r = await api.meeting.hear({ wav: wav(pcm), who: line.who, prev: line.prevText || '', lang: $('lang').value, at: line.t, purpose: 'refine' }).catch(() => ({ ok: false }));
+      if (!r.ok || r.backup || r.engine === 'none') break;   // still offline: try again later
+      offlineLines.shift();
+      const text = tidyText(r.text);
+      if (text && !NOISE.test(text)) {
+        line.text = text; line.el.querySelector('.txt').textContent = text;
+        if (line.waitNet) {
+          line.failed = false; line.waitNet = false;
+          if (!line.voice) line.voice = standIn(line.who);
+          const v = room.get(line.voice);
+          if (v && !line.counted) { v.lines++; line.counted = true; v.last = text; }
+          paint(line);
+          dockPush();
+        }
+      } else if (line.waitNet) { line.waitNet = false; removeLine(line); continue; }
+      line.offline = false;
+      line.el.classList.remove('offline', 'wait-net');
+    }
+    commit();
+  } finally { catchingUp = false; }
+}
+
 /* When both inputs are hearing speech, a line may be about to turn out to
    be an echo (the microphone hearing the call). Its voice is only counted,
    numbered and read for clues once that has had a few seconds to show. */
@@ -623,7 +816,7 @@ function addLine({ who, t, text, pending: p }) {
   const av = h('span.av', { 'aria-hidden': 'true' });
   const w = h('button.who', { type: 'button' }, who === 'me' ? (room.mode === 'room' ? 'Room' : 'You') : 'Them');
   const liveTag = h('span.live-tag');
-  const head = h('div.lh', {}, w, liveTag, h('span.t', {}, mmss(t)));
+  const head = h('div.lh', {}, w, liveTag, h('span.t', soundOn() ? { title: 'Hear this line again, in any language' } : {}, mmss(t)));
   const tx = h('div.txt', {}, text);
   el.append(av, h('div.lb', {}, head, tx, h('div.ident', {}, h('i'), h('span'))));
   plainAvatar(av, who);
@@ -663,13 +856,19 @@ async function saveLines(all) {
     if ((l.pending || l.waiting || l.refining || l.unsure || ((l.switchable || l.rehearing) && !l.gone)) && !all) break;
     if (l.committed) continue;
     l.committed = true;
-    if (said(l)) { l.written = true; l.savedAs = whoOf(l); out.push({ t: l.t, who: l.savedAs, text: l.text }); }
+    if (said(l)) { l.written = true; l.savedAs = whoOf(l); l.savedText = l.text; out.push({ t: l.t, who: l.savedAs, text: l.text }); }
   }
-  const renamed = lines.some((l) => l.written && l.savedAs !== whoOf(l) && !out.some((o) => o.t === l.t && o.text === l.text));
+  /* A line heard late (it waited for the connection) goes in its place. */
+  const late = lines.filter((l) => l.committed && !l.written && said(l));
+  for (const l of late) l.written = true;
+  /* A saved line that changed since (renamed, or heard again) rewrites the file. */
+  const renamed = late.length > 0 || lines.some((l) => l.written && (l.savedAs !== whoOf(l) || l.savedText !== l.text) && !out.some((o) => o.t === l.t && o.text === l.text));
   if (renamed) {
-    const text = (baseTranscript ? baseTranscript + '\n' : '') + lines.filter((l) => l.written && !l.gone).map((l) => { l.savedAs = whoOf(l); return fileLine(l); }).join('');
+    const text = (baseTranscript ? baseTranscript + '\n' : '') + lines.filter((l) => l.written && !l.gone).map((l) => { l.savedAs = whoOf(l); l.savedText = l.text; return fileLine(l); }).join('');
     await api.meeting.transcript({ id: M.id, text });
   } else if (out.length) await api.meeting.lines({ id: M.id, lines: out });
+  /* Which input each saved line came from, so it can be heard again after the meeting. */
+  if ((renamed || out.length) && soundOn()) api.sound.index({ id: M.id, lines: lines.filter((l) => l.written && !l.gone).map((l) => ({ t: l.t, from: lineFrom(l), dur: l.dur || 0, src: l.who })) });
 }
 const liveTranscript = () => lines.filter(said).map((l) => '[' + mmss(l.t) + '] ' + whoOf(l) + ': ' + l.text).join('\n');
 
@@ -704,6 +903,8 @@ function tick() {
       alertBox('Nothing heard for 10 minutes. Still recording; stop when you’re done.');
     }
     if (now - lastCommit > 5000) { lastCommit = now; commit(false); }
+    /* Lines waiting for the connection: try again every 30 seconds. */
+    if (offlineLines.length && !catchingUp && now - lastCatchUp > 30_000 && navigator.onLine !== false) { lastCatchUp = now; catchUp(); }
     if (now - lastTidy > 30_000) { lastTidy = now; if (room.tidy().length) relabel(); }
     if (now - lastAI > 60_000) { lastAI = now; aiPass(false); }
   }
@@ -775,11 +976,11 @@ $('viewSeg').addEventListener('click', async (e) => {
 $('pauseBtn').addEventListener('click', () => {
   if (state === 'live') {
     state = 'paused'; pausedAt = Date.now();
-    for (const t of Object.values(tracks)) { t.track.pause(); t.chunker.flush(); if (t.live && !t.live.failed) t.live.finish(); }
+    for (const t of Object.values(tracks)) { t.track.pause(); t.chunker.flush(); flushSound(t); if (t.live && !t.live.failed) t.live.finish(); }
   } else if (state === 'paused') {
     pausedMs += Date.now() - pausedAt; state = 'live';
     for (const t of Object.values(tracks)) {
-      t.chunker.t = t.clock = elapsed();
+      t.chunker.t = t.clock = t.sclock = elapsed();
       t.track.resume();
       if (t.live && !t.live.failed) t.live.start(t.clock);
     }
@@ -817,7 +1018,7 @@ async function stop() {
   if (state === 'done' || state === 'ending') return;
   state = 'ending'; setStatus();
   consent.hush();
-  for (const t of Object.values(tracks)) { t.chunker.flush(); t.track.stop(); }
+  for (const t of Object.values(tracks)) { t.chunker.flush(); t.track.stop(); flushSound(t); }
   for (const t of Object.values(tracks)) t.level = 0;
   /* the last live words, then the last clips */
   await Promise.all(Object.values(tracks).map((t) => (t.live && !t.live.failed ? t.live.finish() : null)));
@@ -832,6 +1033,8 @@ async function stop() {
   while ((pending.length || inFlight || liveBusy) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 300));
   while ((refining || refineQ.length) && Date.now() - t0 < 15_000) await new Promise((r) => setTimeout(r, 300));
   while (rehearN && Date.now() - t0 < 30_000) await new Promise((r) => setTimeout(r, 300));
+  /* Lines that waited for the connection get one more try before the notes. */
+  if (offlineLines.length) await Promise.race([catchUp(), new Promise((r) => setTimeout(r, 90_000))]);
   for (const l of lines) endSwitch(l);
   /* One last look at who is who before the notes are written. */
   for (const l of [...waiting]) settleNow(l);
@@ -846,6 +1049,7 @@ async function stop() {
   await api.meeting.end();
   state = 'done'; setStatus();
   $('clock').textContent = fmt(elapsed());
+  if (soundOn()) setTimeout(() => toast((M && M.soundMode === 'keep' ? 'The recording is saved in the meeting’s folder. ' : 'The sound is kept for 5 minutes, then deleted. ') + 'Wrong language somewhere? Open the meeting in Cocoon Notes to hear it again from any line.'), 2500);
   tab('notes');
   write();
 }
@@ -1645,6 +1849,9 @@ function showPrivacy(on) {
   b.title = privateNow ? 'Privacy mode is on: this panel is hidden from screen shares, recordings and screenshots. Click to show it.' : 'Privacy mode is off: this panel shows in screen shares, recordings and screenshots. Click to hide it.';
   b.setAttribute('aria-pressed', String(privateNow));
 }
+/* See-through in privacy mode (main.js): solid while the mouse is over it. */
+document.documentElement.addEventListener('mouseenter', () => api.panel.hover(true));
+document.documentElement.addEventListener('mouseleave', () => api.panel.hover(false));
 $('privacyBtn').addEventListener('click', async () => {
   const on = !privateNow;
   showPrivacy(on);

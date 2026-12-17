@@ -26,6 +26,9 @@ const DEFAULTS = {
   customModel: '',
   customHearModel: '',
   whisperModel: 'onnx-community/whisper-large-v3-turbo',
+  offlineBackup: true,        // a downloaded offline model hears when the internet drops
+  backupHear: '',             // which one (empty: the Models pick, else any downloaded)
+  backupTipDone: false,       // the first-run 'download a backup' card was answered
   hfHear: [],           // hearing models added from Hugging Face (hf.js inspectHear)
   // language
   lang: 'mix',                 // mix | si | ta | en
@@ -54,6 +57,11 @@ const DEFAULTS = {
   shotTarget: 'auto',          // auto | screen | <window source id>
   detectMeetings: true,
   hideFromShare: true,
+  soundGranted: false,        // the computer-sound permission has worked on this Mac before
+  typingGranted: false,       // so has Accessibility (dictation typing)
+  permTipFor: '',             // the version whose 'permission went off' card was dismissed
+  privacyFade: 80,            // the panel's opacity (%) while privacy mode is on; 100 = solid
+  recording: 'brief',         // off | brief (kept, locked, until 5 min after) | keep (also a WAV in the meeting's folder): shared/consent.js
   meetingView: 'transcript',    // transcript | quiet (Just record: nothing to read until the meeting ends)
   panelSide: 'right',
   panelPinned: true,

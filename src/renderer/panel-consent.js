@@ -12,7 +12,7 @@
  * Cocoon Notes isn't in the call, so it can't ask the others directly: it
  * speaks through this computer's speakers, which the microphone (and so the
  * call) picks up, unless you wear headphones. */
-import { consentMode, spokenText, consentText, soundsLikeAnnouncement, readReplies, stripAnnouncement, tokens, pickVoice, REPLY_WINDOW } from '../shared/consent.js';
+import { consentMode, recordingMode, spokenText, consentText, soundsLikeAnnouncement, readReplies, stripAnnouncement, tokens, pickVoice, REPLY_WINDOW } from '../shared/consent.js';
 
 const GRACE = 12;                 // seconds after the window for late lines to arrive
 const UNDECIDED = new Set(['not-announced', 'listening']);
@@ -54,7 +54,7 @@ export function createConsent(ctx) {
       announced(old.announced.how, old.announced.t, old.announced.text, true);
       return;
     }
-    rec = { mode, at: new Date().toISOString(), announced: null, replies: [], outcome: 'not-announced' };
+    rec = { mode, recording: recordingMode(s), at: new Date().toISOString(), announced: null, replies: [], outcome: 'not-announced' };
     save();
     stage = 'ask'; askAt = ctx.elapsed();
     render();
@@ -277,8 +277,15 @@ export function createConsent(ctx) {
     if (stage === 'objection') {
       put(h('div.cs-head', h('b', asked && asked.text ? 'Someone may have said no' : 'Someone doesn’t want notes taken')),
         asked && asked.text ? h('p.cs-text', h('span.cs-who', asked.who + ': '), '“' + asked.text + '”') : null,
-        h('p.cs-hint', 'Stop and delete moves this meeting to the Trash. Keep going only if they’re fine with it after all.'),
+        h('p.cs-hint', ctx.recordingOn()
+          ? 'Notes only deletes the sound kept so far and keeps no more; the notes go on. Stop and delete moves this meeting to the Trash. Keep going only if they’re fine with it after all.'
+          : 'Stop and delete moves this meeting to the Trash. Keep going only if they’re fine with it after all.'),
         h('div.cs-acts',
+          ctx.recordingOn() ? btn('Notes only, no recording', 'green', async () => {
+            if (!(await ctx.noRecording())) { ctx.toast('Couldn’t stop keeping the sound. Try Stop and delete.', true); return; }
+            ctx.toast('The sound is deleted and no more is kept. Notes go on.');
+            finish('no-recording', true);
+          }) : null,
           btn('Stop and delete', 'danger', async () => {
             if (!confirm('Stop taking notes and move this meeting to the Trash?')) return;
             rec.outcome = 'stopped'; rec.decidedBy = 'you'; await save();
@@ -290,7 +297,8 @@ export function createConsent(ctx) {
     }
     if (stage === 'done') {
       const word = rec.outcome === 'agreed' ? (rec.decidedBy ? 'You noted that everyone agreed.' : 'People agreed.')
-        : rec.outcome === 'kept-going' ? 'You kept going after checking.' : 'Nobody objected in the first minute.';
+        : rec.outcome === 'kept-going' ? 'You kept going after checking.'
+        : rec.outcome === 'no-recording' ? 'You stopped the recording; notes go on.' : 'Nobody objected in the first minute.';
       put(h('div.cs-head', h('b', 'Consent noted'), close), h('p.cs-text', word + ' It’s kept with this meeting.'));
     }
   }

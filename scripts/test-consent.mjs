@@ -6,13 +6,35 @@ let bad = 0;
 const eq = (name, got, want) => { if (got !== want) { bad++; console.error('✗ ' + name + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); } };
 
 /* messages */
-const cloud = { hear: 'cocoon', write: 'cocoon' }, local = { hear: 'local', write: 'local' };
+const cloud = { hear: 'cocoon', write: 'cocoon', recording: 'off' }, local = { hear: 'local', write: 'local', recording: 'off' };
 eq('chat message, cloud', C.consentText(cloud), C.CONSENT_SERVICE);
 eq('chat message, local', C.consentText(local), C.CONSENT_LOCAL);
 eq('old default counts as unset', C.consentText({ ...local, consentText: C.CONSENT_OLD }), C.CONSENT_LOCAL);
+
+/* recording or not: the default messages say which */
+eq('recording defaults to until 5 minutes after', C.recordingMode({}), 'brief');
+eq('recording off', C.recordingMode({ recording: 'off' }), 'off');
+eq('recording kept', C.recordingMode({ recording: 'keep' }), 'keep');
+eq('unknown recording value', C.recordingMode({ recording: 'x' }), 'brief');
+const says = (t, re) => re.test(t);
+for (const eng of [cloud, local]) {
+  const w = eng === cloud ? 'cloud' : 'local';
+  eq('no recording says so (chat, ' + w + ')', says(C.consentText({ ...eng, recording: 'off' }), /don’t keep a recording/), true);
+  eq('no recording says so (spoken, ' + w + ')', says(C.spokenText({ ...eng, recording: 'off' }), /audio isn’t kept/), true);
+  eq('5 minutes says deleted (chat, ' + w + ')', says(C.consentText({ ...eng, recording: 'brief' }), /deleted a few minutes after/), true);
+  eq('5 minutes says deleted (spoken, ' + w + ')', says(C.spokenText({ ...eng, recording: 'brief' }), /deleted a few minutes after/), true);
+  eq('kept says recording (chat, ' + w + ')', says(C.consentText({ ...eng, recording: 'keep' }), /recording the call/), true);
+  eq('kept says recording (spoken, ' + w + ')', says(C.spokenText({ ...eng, recording: 'keep' }), /recording the audio/), true);
+  eq('kept never claims no recording (chat, ' + w + ')', says(C.consentText({ ...eng, recording: 'keep' }), /don’t keep|isn’t kept|deleted/), false);
+}
+eq('a saved old default follows the new choice', C.consentText({ ...cloud, recording: 'keep', consentText: C.CONSENT_SERVICE }), C.consentText({ ...cloud, recording: 'keep' }));
+eq('a spoken default follows the new choice', C.spokenText({ ...cloud, recording: 'brief', consent: { spoken: C.SPOKEN_SERVICE } }), C.spokenDefault({ ...cloud, recording: 'brief' }));
+eq('any default is saved as empty', C.consentToSave(cloud, C.consentDefault({ ...local, recording: 'keep' })), '');
+for (const t of C.ALL_DEFAULTS.spoken) eq('spoken default reads as nothing: ' + t.slice(0, 60), C.readReply(t), '');
+for (const t of C.ALL_DEFAULTS.spoken) eq('spoken default stripped from its own echo: ' + t.slice(0, 40), C.readReply(C.stripAnnouncement(t + ' Sure, no problem.', t)), 'yes');
 eq('own chat message kept', C.consentText({ ...cloud, consentText: 'Hi, AI notes OK?' }), 'Hi, AI notes OK?');
 eq('spoken, cloud', C.spokenText(cloud), C.SPOKEN_SERVICE);
-eq('spoken, hear local only', C.spokenText({ hear: 'local', write: 'cocoon' }), C.SPOKEN_SERVICE);
+eq('spoken, hear local only', C.spokenText({ hear: 'local', write: 'cocoon', recording: 'off' }), C.SPOKEN_SERVICE);
 eq('spoken, local', C.spokenText(local), C.SPOKEN_LOCAL);
 eq('own spoken words kept', C.spokenText({ ...cloud, consent: { spoken: 'Notes are on.' } }), 'Notes are on.');
 eq('a default is saved as empty', C.spokenToSave(C.SPOKEN_LOCAL), '');

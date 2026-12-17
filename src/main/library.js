@@ -7,10 +7,14 @@
  *     my-notes.md      what the user typed during the meeting
  *     notes.md         the finished notes
  *     screenshots/     001.jpg, 002.jpg …
- *     recording/       an imported recording, only if you chose to keep a copy
+ *     recording/       an imported recording, only if you chose to keep a copy,
+ *                      or Recording.wav of a live meeting, only with
+ *                      Settings › Meetings › Recording › Keep a recording
+ *                      (or Save a copy on the meeting's page)
  *
- * A live meeting's sound is never written here: it is held in memory only
- * long enough to turn it into words, then dropped. */
+ * Otherwise a live meeting's sound is never written here: it is kept, locked,
+ * in the app's own data folder until 5 minutes after (sound.js), or held in
+ * memory only, as Settings › Meetings › Recording says. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { shell } from 'electron';

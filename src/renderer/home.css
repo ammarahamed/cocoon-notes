@@ -46,6 +46,10 @@ h2.section { font-size: 15px; letter-spacing: -0.01em; margin: 28px 0 10px; }
 .welcome { background: var(--white); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; margin-bottom: 20px; display: grid; gap: 12px; }
 .welcome h2 { font-size: 19px; letter-spacing: -0.02em; }
 .welcome p { color: var(--mute); font-size: 13.5px; max-width: 60ch; }
+.backup-tip { background: var(--white); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin-bottom: 16px; display: grid; gap: 10px; }
+.backup-tip p { color: var(--mute); font-size: 13px; max-width: 66ch; margin-top: 4px; }
+.backup-tip.done { display: block; font-size: 13.5px; }
+.backup-tip.done span { color: var(--mute); }
 .welcome .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .welcome .step { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-size: 13px; display: grid; gap: 8px; align-content: start; }
 .welcome .step b { color: var(--green-ink); font-size: 11.5px; letter-spacing: .06em; }
@@ -517,6 +521,13 @@ input.find-input:focus, input.people-search:focus { border-color: var(--ink) !im
 .mtile { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; background: var(--green-soft); color: var(--green-dark); }
 .mtile svg { width: 20px; height: 20px; display: block; }
 .mtile.draft { background: var(--paper); color: var(--mute); border: 1px solid var(--line); }
+.mtile.live { background: var(--red-soft); }
+.mtile.live .rec-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.5); animation: rec-pulse 1.6s ease-out infinite; }
+@keyframes rec-pulse { 0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.45); } 70% { box-shadow: 0 0 0 9px rgba(229, 72, 77, 0); } 100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0); } }
+@media (prefers-reduced-motion: reduce) { .mtile.live .rec-dot { animation: none; } }
+.mrow.live { border: 1px solid var(--red-line); }
+.live-clock { font-variant-numeric: tabular-nums; color: var(--mute); }
+.day-h.now span { color: var(--red); }
 .mmain { flex: 1; min-width: 0; }
 .mt { font-weight: 700; font-size: 14.5px; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ms { color: var(--mute); font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -649,3 +660,9 @@ input.cal-me { max-width: 280px; }
 .consent-rec li { margin-top: 3px; overflow-wrap: anywhere; }
 .consent-rec .no { color: var(--red-ink); font-weight: 600; }
 .consent-rec .yes { color: var(--green-ink); font-weight: 600; }
+
+/* The meeting's sound, kept for 5 minutes after (home.js soundBar). */
+.sound-bar { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 12px 0 4px; display: grid; gap: 8px; font-size: 13px; background: var(--white); }
+.sound-bar b { font-variant-numeric: tabular-nums; }
+.rec-file { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
+.rec-file audio { flex: 1; min-width: 0; height: 34px; }

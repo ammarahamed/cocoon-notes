@@ -21,7 +21,8 @@
     "test:calendar": "node scripts/test-calendar.mjs",
     "test:consent": "node scripts/test-consent.mjs",
     "test:neterr": "node scripts/test-neterr.mjs",
-    "test:languages": "node scripts/test-languages.mjs"
+    "test:languages": "node scripts/test-languages.mjs",
+    "test:sound": "node scripts/test-sound.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",

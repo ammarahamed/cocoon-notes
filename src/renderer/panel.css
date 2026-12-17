@@ -101,6 +101,7 @@ body { overflow: hidden; background: transparent; }
 @keyframes livecaret { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .line.live .txt::after, .line.live .ident i { animation: none; opacity: .6; } }
 .line.rough .txt::after { content: ' (rough)'; color: var(--amber); font-size: 11px; }
+.line.offline .txt::after { content: ' · heard offline'; color: var(--mute-2); font-size: 11px; }
 .line.gone { opacity: .25; text-decoration: line-through; transition: opacity .6s; }
 @keyframes fade { from { opacity: 0; transform: translateY(3px); } }
 .twrap { flex: 1; min-height: 84px; position: relative; display: flex; flex-direction: column; }
@@ -297,3 +298,11 @@ body.quiet .tabs [data-tab=ask] { display: none; }
 body.quiet .live .pad { flex: 0 0 auto; }
 body.quiet .quiet-view ~ .pad { border-top: 1px solid var(--line); }
 body.quiet .live .pad textarea { height: calc(34vh / var(--zoom, 1)); }
+
+/* With the meeting's sound kept, a line's time hears it again (panel.js). */
+.line .t[title] { cursor: pointer; border-radius: 4px; }
+.line .t[title]:hover { text-decoration: underline dotted; color: var(--ink); }
+
+/* Waiting for the connection: heard once it's back (panel.js holdOffline). */
+.line.wait-net .txt { color: var(--mute); font-style: italic; }
+.line.wait-net .txt::after { content: ''; }

@@ -9,10 +9,17 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 **Meeting notes, no bot**
 - A slim panel sits at the edge of your screen. It hears your microphone ("Me") and the call's sound ("Them"), so nothing joins Zoom, Meet or Teams and nobody sees a recorder in the participant list.
 - Live words: with Cocoon Cloud or your own ElevenLabs key, words appear as people speak and settle into timed lines when they pause. In Sinhala and the Sri Lankan mix, Cocoon Cloud hears each line again more carefully a few seconds later. Each word in its own script, or in Roman letters for Singlish and Tanglish.
-- Heard in the wrong language? For 20 seconds after a line appears, click it (or the small language tag beside it) and pick another: that line's own audio is heard again in that language. Tick "Also for the rest of the meeting" to switch the meeting too. After 20 seconds the line's audio is let go and the line is saved as it is, so there is no going back.
+- Heard in the wrong language? Click a line's time (or the small language tag beside a new line) and pick another: that line's own audio is heard again in that language. Tick "And every line after this one" to hear the rest of the meeting again from there, or "Also for the rest of the meeting" to switch the meeting too.
+- Recording is your choice, in Settings › Meetings › Recording:
+  - **No recording**: the sound is held only while it's turned into words. Only the last 20 seconds of a new line can be heard again.
+  - **Until 5 minutes after** (the default): the sound is kept, locked with a key that exists only in the app's memory, then deleted. In those 5 minutes the meeting's page can hear it again from any line in another language and rewrite the notes, or save a copy.
+  - **Keep a recording**: the same, and when the meeting ends a WAV of it (about 115 MB an hour) is saved in the meeting's folder and plays on the meeting's page.
+- The consent messages, spoken and for the chat, say which one is on. If someone minds the recording, **Notes only, no recording** on the consent card deletes the sound kept so far and keeps no more, while the notes go on.
+- The meeting being recorded shows at the top of Meetings with its running time; click it to bring the panel forward.
 - Type your own notes while you listen. Whatever you write steers the AI notes, and ⌘/Ctrl+Enter stamps the time.
 - Screenshots: one click, a hotkey, or automatically when the shared screen changes. Pick which ones the AI reads; slides and numbers on screen end up in the notes.
 - Privacy mode (on by default): the panel, the pill and the dictation bar ask the system to leave them out of screen shares, recordings and screenshots, even of the whole screen, so only you see your notes and insights. Switch it with the eye at the top of the panel or in Settings › Meetings. Off, they show like any other window. Either way the app's own screenshots of the call leave them out. On newer Macs some apps can still capture a protected window, and a camera pointed at the screen sees everything, so check once before an important call.
+- See-through in privacy mode: while privacy mode is on, the panel fades so the call behind it shows through, and turns solid when you point at it or type in it. Pick how much (or Off) in Settings › Meetings.
 - Transcript or Just record: a switch at the top of the panel. Just record shows only that it's recording (and how many lines it has heard), with your notes pad; no lines, speaker questions or insight cards while you talk, so there's nothing to keep checking. It keeps hearing and naming voices behind the scenes, and the transcript, notes and insights appear when you stop. Switch any time, or pick the default in Settings › Meetings.
 - Get a nudge when Zoom starts a call. Stop & write notes when you're done.
 - Consent at the start: when notes start, a card asks you to tell everyone, with the words ready to paste into the chat. Or let it say "Cocoon Notes is taking notes of this meeting" out loud through your speakers at the next pause (Settings › Meetings › Consent at the start: Remind me, Say it for me or Off; the words can be changed). It then listens for a minute in English, Sinhala and Tamil. If someone says no, it asks whether to stop and move the meeting to the Trash or keep going. What happened is kept with the meeting and shown on its page. On headphones only you hear the spoken version, so tell people yourself.
@@ -102,6 +109,10 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 **Bring in a recording**
 - Import an MP3, WAV, M4A, MP4, MOV or other recording up to 2 GB: drop it on the Meetings page or use **Import recording**.
 - It finds each voice and asks who they might be, then transcribes speaker by speaker and writes the notes. The file's name, size and date stay with the meeting, and a copy of the recording is kept in the meeting's folder unless you untick "Keep a copy of the file".
+
+**When the internet drops**
+- Download an offline hearing model once (the app suggests one that fits your computer) and it becomes your backup: if the Wi-Fi or mobile data drops, or Cocoon Cloud can't answer, it keeps transcribing on this computer. Lines it heard say "heard offline", and they're heard again by your usual model once the connection is back. Settings live in Models › Backup when the internet drops.
+- No offline model? Lines that can't get through wait, saying "No connection", and are heard from the meeting's kept sound once you're back (tried every 30 seconds, and once more when you stop). With Recording set to No recording, up to 45 minutes of their sound waits in memory instead.
 
 **Keeping up to date**
 - Once a day the app asks mycocoon.life whether a newer version is out, sending only its own version number. When there is one, a note appears in the sidebar with **Download** and **Later**, and your computer shows one notification.
@@ -233,6 +244,8 @@ xattr -cr "/Applications/Cocoon Notes.app"
 
 Then allow the microphone, Screen & System Audio Recording (to hear the call and take screenshots) and Accessibility (to type dictation for you) when asked, or under Settings › Permissions in the app.
 
+Until the app is signed with a Developer ID, macOS keeps those switches for the old version after an update: they look on but don't work, and the panel says "Mic only". **Fix it for me** (in the panel, on the Meetings page or in Settings › Permissions) clears Cocoon Notes' own old switch and asks again, so you just turn it on.
+
 **Windows.** Run the installer. If SmartScreen warns about an unknown publisher, choose More info › Run anyway.
 
 ## Build it yourself
@@ -273,7 +286,11 @@ build/          App and tray icons
 
 ## Privacy
 
-- No recording is made of a live meeting. Its sound is held in memory only while it's turned into words, a few seconds at a time, then dropped; nothing is written to disk.
+- What happens to a meeting's sound is your choice (Settings › Meetings › Recording), and the consent messages say which:
+  - **No recording**: it's held in memory only while it's turned into words, then dropped.
+  - **Until 5 minutes after** (the default): it's written to the app's own data folder under a random name, locked (AES-256) with a key that exists only in the app's memory, and deleted 5 minutes after the meeting, when the app quits, and at the next start if a crash left anything (unreadable without the key). It's never sent anywhere new: hearing a line again goes to the same hearing model.
+  - **Keep a recording**: as above, and a plain WAV is also saved in the meeting's folder, like your transcript and notes. Delete it like any file.
+- **Save a copy** on a meeting's page, in its first 5 minutes, also keeps a WAV, only when you choose it.
 - Audio goes only to the chosen hearing model and isn't stored by Cocoon Cloud. With live words, the app streams the meeting's sound to the live speech model while you record, over a connection opened with a token that works once; otherwise it sends short clips. With local models, nothing leaves the device.
 - Transcripts, notes, screenshots, sketches and photos are stored as plain files on the device. Deleting a meeting or a picture moves it to the Trash.
 - On a Mac, each meeting folder can be opened only by your user account (folders made before 1.1.4 are switched to that the next time the app opens). Windows already keeps your Documents to you.

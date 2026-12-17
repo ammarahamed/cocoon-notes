@@ -21,8 +21,10 @@ import * as engines from './engines.js';
 import * as updates from './updates.js';
 import * as lib from './library.js';
 import * as sys from './system.js';
+import * as sound from './sound.js';
 import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable, recordKey } from './hotkeys.js';
 import { NOTE_TEMPLATES } from '../shared/_notetaker_templates.js';
+import { recordingMode } from '../shared/consent.js';
 import * as people from './people.js';
 import * as insights from './insights.js';
 import * as sync from './sync.js';
@@ -171,6 +173,10 @@ function createPanel({ minimised = false } = {}) {
   /* Privacy mode (on by default): the panel stays out of screen shares,
      recordings and screenshots. Off, it shows like any other window. */
   win.panel.setContentProtection(!!s.hideFromShare);
+  panelHover = panelFocus = false;
+  applyFade();
+  win.panel.on('focus', () => { panelFocus = true; applyFade(); });
+  win.panel.on('blur', () => { panelFocus = false; applyFade(); });
   win.panel.loadURL(ui('panel.html'));
   win.panel.once('ready-to-show', () => (minimised ? setDocked(true) : win.panel.showInactive()));
   win.panel.on('close', (e) => {
@@ -316,9 +322,11 @@ ipcMain.handle('voice:load', async () => {
   try { await engineCall('voiceLoad', {}); return { ok: true }; } catch (e) { return { ok: false, message: String(e.message || e) }; }
 });
 
-engines.setLocalHear(async (wavBuf, lang) => {
-  const s = getSettings();
-  return engineCall('hear', { model: s.whisperModel, info: hfHear(s.whisperModel), wav: new Uint8Array(wavBuf), lang });
+engines.setLocalHear(async (wavBuf, lang, model) => {
+  /* Tests only: a stand-in for the offline model, so a test needs no download. */
+  if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_FAKE_LOCAL) return 'Heard offline, ' + (wavBuf.length / 32000).toFixed(1) + ' s.';
+  const id = model || getSettings().whisperModel;
+  return engineCall('hear', { model: id, info: hfHear(id), wav: new Uint8Array(wavBuf), lang });
 });
 
 /* ── tray ── */
@@ -412,7 +420,12 @@ async function startMeeting({ title, lang, template, ...more }) {
   const extras = startExtras(more);
   if (Object.keys(extras).length) lib.update(m.id, extras);
   if (extras.calendar) calendar.markNudged(extras.calendar.key);
-  meeting = { id: m.id, started: Date.now(), lang: m.lang, template: m.template, title: m.title, shots: 0, autoShot: null };
+  /* Recording, as chosen in Settings, noted on the meeting (it's what the
+     consent message said): the sound is kept, locked, unless it's off. */
+  const soundMode = recordingMode(s);
+  lib.update(m.id, { soundMode });
+  meeting = { id: m.id, started: Date.now(), lang: m.lang, template: m.template, title: m.title, shots: 0, autoShot: null, soundMode };
+  if (soundMode !== 'off') { try { sound.begin(m.id); } catch (e) { console.error('[cocoon-notes] sound not kept:', e.message); } }
   const startMin = !!(s.dock && s.dock.startMin), existed = !!(win.panel && !win.panel.isDestroyed());
   createPanel({ minimised: startMin });
   send(win.panel, 'meeting:begin', meeting);
@@ -431,6 +444,9 @@ async function endMeeting() {
   stopAutoShots();
   const duration = Math.round((Date.now() - meeting.started) / 1000);
   lib.update(id, { ended: new Date().toISOString(), duration });
+  sound.end(id);
+  /* "Keep a recording": the WAV is written once the stop has gone through. */
+  if (sound.has(id) && lib.get(id).soundMode === 'keep') setTimeout(() => { try { keepRecording(id); } catch (e) { console.error('[cocoon-notes] recording not saved:', e.message); } }, 50);
   meeting = null;
   broadcast('meeting:state', { active: false, id });
   updateTray();
@@ -443,7 +459,17 @@ async function endMeeting() {
 const MEETING_WINDOW = /zoom|meet|teams|webex|whereby|slack|huddle|facetime|skype|jitsi|around|gather|discord/i;
 /* The app's own windows, for privacy mode. */
 const ownWindows = () => [win.panel, win.dock, win.pill].filter((w) => w && !w.isDestroyed());
-function applyPrivacy(on) { for (const w of ownWindows()) w.setContentProtection(!!on); }
+function applyPrivacy(on) { for (const w of ownWindows()) w.setContentProtection(!!on); applyFade(); }
+/* See-through in privacy mode: the panel fades so the call behind it shows,
+   and turns solid while you point at it or type in it. */
+let panelHover = false, panelFocus = false;
+function applyFade() {
+  if (!win.panel || win.panel.isDestroyed()) return;
+  const s = getSettings();
+  const pct = s.hideFromShare && !panelHover && !panelFocus ? Math.min(100, Math.max(40, Number(s.privacyFade) || 100)) : 100;
+  win.panel.setOpacity(pct / 100);
+}
+ipcMain.on('panel:hover', (_, on) => { panelHover = !!on; applyFade(); });
 async function captureFrame(size) {
   /* Privacy mode off: the panel shows in shares, but never in our own
      screenshots of the call. Hide it for the moment of the capture. */
@@ -622,6 +648,7 @@ ipcMain.handle('settings:set', (_, patch) => {
   const s = setSettings(patch);
   if (patch.dictation || patch.hotkeys) applyHotkeys();
   if ('hideFromShare' in patch) applyPrivacy(s.hideFromShare);
+  else if ('privacyFade' in patch) applyFade();
   if (docked && win.dock && (patch.dock || 'panelSide' in patch)) { if (patch.dock && 'size' in patch.dock) dockSize = pillSize(); win.dock.setBounds(dockBounds(dockSize || pillSize())); }
   if ('panelPinned' in patch && win.panel) win.panel.setAlwaysOnTop(!!s.panelPinned, 'floating');
   if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin, openAsHidden: true });
@@ -713,15 +740,96 @@ ipcMain.handle('templates:list', () => {
 
 /* ── IPC: meetings ── */
 ipcMain.handle('meeting:start', (_, o) => startMeeting(o || {}).then((m) => ({ ok: true, ...m, autoShot: undefined }), (e) => ({ ok: false, error: e.code, message: e.message })));
-ipcMain.handle('meeting:current', () => meeting && { id: meeting.id, started: meeting.started, lang: meeting.lang, template: meeting.template, title: meeting.title });
+ipcMain.handle('meeting:current', () => meeting && { id: meeting.id, started: meeting.started, lang: meeting.lang, template: meeting.template, title: meeting.title, soundMode: meeting.soundMode });
 ipcMain.handle('meeting:hear', async (_, { wav, who, prev, lang, at, names, purpose }) => {
   /* Tests only: a scripted meeting stands in for the speech model
      (scripts/script-hear.mjs, which is not part of the installed app). */
   if (process.env.COCOON_NOTES_TEST === '1' && process.env.COCOON_NOTES_SCRIPT) return (await import('../../scripts/script-hear.mjs')).hear(process.env.COCOON_NOTES_SCRIPT, wav, at);
   try {
     const r = await engines.hear({ wav, lang: lang || (meeting && meeting.lang), prev, purpose: purpose === 'refine' ? 'refine' : 'meeting', names });
-    return { ok: true, text: r.text, engine: r.engine, model: r.model, note: r.note };
+    return { ok: true, text: r.text, engine: r.engine, model: r.model, note: r.note, backup: r.backup, why: r.why };
   } catch (e) { return { ok: false, error: e.code, message: e.message }; }
+});
+
+/* The meeting's sound, kept for a short while (sound.js) so lines can be
+   heard again. Only the meeting that's running can be written to. */
+ipcMain.on('sound:write', (_, { id, who, at, pcm }) => {
+  if (!meeting || meeting.id !== id) return;
+  try { sound.write(id, who, at, pcm); } catch (e) { console.error('[cocoon-notes] sound write:', e.message); }
+});
+ipcMain.on('sound:index', (_, { id, lines }) => sound.setIndex(id, lines));
+ipcMain.handle('sound:status', (_, id) => sound.status(id));
+ipcMain.handle('sound:read', (_, { id, who, from, to }) => (sound.has(id) ? sound.read(id, who, from, to) : null));
+/* Both inputs mixed into recording/Recording.wav in the meeting's folder,
+   which the meeting's page can play. */
+function keepRecording(id) {
+  const m = lib.get(id);
+  const dir = path.join(m.dir, 'recording');
+  fs.mkdirSync(dir, { recursive: true });
+  let file = path.join(dir, 'Recording.wav');
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, 'Recording ' + n + '.wav');
+  sound.saveCopy(id, file);
+  const rel = 'recording/' + path.basename(file);
+  lib.update(id, { recordingFile: rel });
+  return { ok: true, file, name: path.basename(file), rel };
+}
+ipcMain.handle('sound:save', (_, id) => {
+  try { return keepRecording(id); } catch (e) { return { ok: false, message: e.message }; }
+});
+/* "Notes only, no recording": someone minded, so this meeting's sound is
+   deleted now and no more is kept. The notes go on. */
+ipcMain.handle('sound:forget', (_, id) => {
+  if (!meeting || meeting.id !== id) return { ok: false, message: 'Only the meeting that’s running.' };
+  sound.drop(id);
+  meeting.soundMode = 'off';
+  lib.update(id, { soundMode: 'off', soundDropped: new Date().toISOString() });
+  return { ok: true };
+});
+/* After the meeting: every saved line from a moment on, heard again (in
+   another language, say), straight into transcript.md. */
+const SOUND_NOISE = /^[[(]?(inaudible|silence|no speech|music|noise|background noise)[\])]?\.?$/i;
+const soundJobs = new Map();
+ipcMain.handle('sound:stop', (_, id) => { const j = soundJobs.get(id); if (j) j.stop = true; return true; });
+ipcMain.handle('sound:rehear', async (_, { id, from, lang }) => {
+  if (!sound.has(id)) return { ok: false, message: 'The sound of this meeting isn’t kept any more: it goes 5 minutes after the meeting ends.' };
+  if (soundJobs.has(id)) return { ok: false, message: 'Already hearing it again.' };
+  const raw = String(lib.get(id).transcript || '').split('\n');
+  const idx = sound.index(id).slice().sort((a, b) => a.t - b.t);
+  const used = new Set();
+  const jobs = [];
+  raw.forEach((line, i) => {
+    const p = line.match(/^\[(\d{1,3}):(\d{2})\]\s+([^:\n]{1,80}?):\s?(.*)$/);
+    if (!p) return;
+    const t = Number(p[1]) * 60 + Number(p[2]);
+    if (t < Math.floor(Number(from) || 0)) return;
+    const k = idx.findIndex((x, n) => !used.has(n) && Math.floor(x.t) === t);
+    if (k < 0) return;
+    used.add(k);
+    if (idx[k].dur >= 0.4) jobs.push({ i, head: line.slice(0, line.length - p[4].length), at: idx[k] });
+  });
+  const job = { stop: false };
+  soundJobs.set(id, job);
+  let done = 0, changed = 0, failed = 0, why = '';
+  const next = async () => {
+    while (jobs.length && !job.stop && sound.has(id)) {
+      const j = jobs.shift();
+      try {
+        const r = await engines.hear({ wav: sound.toWav(sound.read(id, j.at.src, j.at.from, j.at.from + j.at.dur)), lang, purpose: 'refine' });
+        const text = String(r.text || '').replace(/\s+/g, ' ').trim();
+        if (r.engine === 'none') { failed++; why = why || r.note || ''; }
+        else if (text && !SOUND_NOISE.test(text)) { raw[j.i] = j.head + text; changed++; }
+      } catch (e) { failed++; why = why || e.message; if (['quota', 'bad_code', 'not_approved', 'no_key', 'offline'].includes(e.code)) job.stop = true; }
+      done++;
+      broadcast('sound:progress', { id, done, total: done + jobs.length });
+    }
+  };
+  const total = jobs.length;
+  try { await Promise.all([next(), next()]); }
+  finally {
+    soundJobs.delete(id);
+    if (changed) lib.writeFile(id, 'transcript.md', raw.join('\n'));
+  }
+  return { ok: true, total, changed, failed, stopped: job.stop, why };
 });
 
 /* Live words (live.js): the panel streams each input and gets words back
@@ -1191,7 +1299,18 @@ ipcMain.handle('export:zip', async (e, { ids, media, password } = {}) => {
 ipcMain.handle('link:open', (_, url) => {
   if (/^https:\/\//.test(url) || /^x-apple\.systempreferences:/.test(url) || /^ms-settings:/.test(url)) shell.openExternal(url);
 });
-ipcMain.handle('perms:get', () => sys.permissions());
+/* Remember that a permission once worked, so its going off after an update
+   (an unsigned build) can be told apart from never having been given. */
+function notePerms() {
+  const p = sys.permissions(), s = getSettings();
+  const patch = {};
+  if (p.screen === 'granted' && !s.soundGranted) patch.soundGranted = true;
+  if (p.accessibility && !s.typingGranted) patch.typingGranted = true;
+  if (Object.keys(patch).length) setSettings(patch);
+  return p;
+}
+ipcMain.handle('perms:get', () => notePerms());
+ipcMain.handle('perms:renew', (_, kind) => sys.renewPermission(kind));
 ipcMain.handle('perms:ask', (_, kind) => sys.askPermission(kind));
 ipcMain.handle('hotkeys:apply', () => applyHotkeys());
 
@@ -1303,10 +1422,15 @@ ipcMain.handle('whisper:remove', async (_, model) => {
 app.on('second-instance', () => createHome());
 app.on('activate', () => createHome());
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => stopHotkeys());
+app.on('will-quit', () => { stopHotkeys(); sound.clearAll(); });
 app.on('window-all-closed', () => { /* stay in the tray */ });
 
 app.whenReady().then(async () => {
+  try { notePerms(); } catch { /* not a Mac, or no answer */ }
+  /* No meeting runs yet, so no kept sound can be wanted: anything a crash
+     left behind goes (it was locked with a key that's gone anyway). */
+  sound.clearAll();
+  sound.whenGone((id) => broadcast('sound:gone', { id }));
   try { recordings.markStopped(); } catch { /* no meetings folder yet */ }
   try { lib.tighten(); } catch { /* no meetings folder yet */ }
   registerProtocol();

@@ -1,7 +1,7 @@
 /* Talking to the operating system: typing text into the app in front,
  * reading the selected text, knowing which app is in front, spotting a
  * meeting, and checking permissions. */
-import { clipboard, systemPreferences, shell } from 'electron';
+import { app, clipboard, systemPreferences, shell, desktopCapturer } from 'electron';
 import { execFile } from 'node:child_process';
 
 const mac = process.platform === 'darwin';
@@ -82,6 +82,31 @@ export function permissions() {
     screen: systemPreferences.getMediaAccessStatus('screen'),
     accessibility: systemPreferences.isTrustedAccessibilityClient(false),
   };
+}
+
+/* Until the Mac app carries a Developer ID signature, macOS ties its Screen
+   & System Audio and Accessibility switches to the exact build: after an
+   update they still look on but belong to the old version. This clears
+   Cocoon Notes' own entry (only its own, by its bundle ID; no password
+   needed) and asks again, so the person just switches it on instead of
+   removing it with − and adding it with +. It's only offered while the
+   permission isn't working, so it never turns off one that is, and never
+   runs in tests or a development copy. */
+const BUNDLE = 'life.mycocoon.notes';
+export async function renewPermission(kind) {
+  if (!mac) return { ok: true };
+  const service = { screen: 'ScreenCapture', accessibility: 'Accessibility' }[kind];
+  if (!service) return { ok: false, message: 'Unknown permission' };
+  if (kind === 'screen' ? systemPreferences.getMediaAccessStatus('screen') === 'granted' : systemPreferences.isTrustedAccessibilityClient(false)) return { ok: true, already: true };
+  if (process.env.COCOON_NOTES_TEST === '1' || !app.isPackaged) return { ok: false, message: 'Only the installed app can renew its own permission.' };
+  const reset = await new Promise((done) => execFile('/usr/bin/tccutil', ['reset', service, BUNDLE], { timeout: 8000 }, (e) => done(!e)));
+  if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true);   // the system's own request
+  else {
+    /* Asking for the screen puts Cocoon Notes back in the list, switched off. */
+    try { await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }); } catch { /* not allowed yet */ }
+    shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+  }
+  return { ok: reset };
 }
 
 export async function askPermission(kind) {

@@ -23,7 +23,9 @@
  * answers in English; MOCK_REFINE_FAIL_FIRST=<n>
  * makes the first n careful passes fail the way Cocoon Cloud does when Gemini
  * is busy (engine none); MOCK_LIVE_REFUSE_LANGS=1 refuses a connection that
- * lists secondary_languages. */
+ * lists secondary_languages. MOCK_OFFLINE_FIRST=<n> drops the connection on
+ * the first n clips, the way a dead Wi-Fi does, so the backup offline model
+ * steps in (run the app with COCOON_NOTES_FAKE_LOCAL=1). */
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -36,6 +38,8 @@ const HINDI = process.env.MOCK_LIVE_HINDI === '1';
 const TANGLISH = process.env.MOCK_LIVE_TANGLISH === '1';   // English heard as Tamil letters
 const REFINE_FAIL_FIRST = Number(process.env.MOCK_REFINE_FAIL_FIRST || 0);
 const REFUSE_LANGS = process.env.MOCK_LIVE_REFUSE_LANGS === '1';
+const OFFLINE_FIRST = Number(process.env.MOCK_OFFLINE_FIRST || 0);
+let dropped = 0;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 let tokens = 0, connections = 0;
 const stats = { tokens: 0, refines: 0, clips: 0, commits: 0, connections: [], cues: 0, research: 0, asks: 0, lastCue: null, lastAsk: null, web: [], lastResearch: null };
@@ -75,8 +79,9 @@ const server = http.createServer((req, res) => {
         if (b.purpose === 'refine') {
           stats.refines++;
           if (stats.refines <= REFINE_FAIL_FIRST) return send(200, { ok: true, text: '', engine: 'none', note: 'Gemini 503: busy' });
-          return send(200, { ok: true, text: HINDI ? 'හරි, තේරෙනවා (' + secs + ' s).' : TANGLISH ? 'And that is right (' + secs + ' s).' : 'Refined (' + secs + ' s).', engine: 'gemini', model: 'mock' });
+          return send(200, { ok: true, text: HINDI ? 'හරි, තේරෙනවා (' + secs + ' s).' : TANGLISH ? 'And that is right (' + secs + ' s).' : 'Refined (' + secs + ' s)' + (b.lang && b.lang !== 'mix' ? ' in ' + b.lang : '') + '.', engine: 'gemini', model: 'mock' });
         }
+        if (dropped < OFFLINE_FIRST) { dropped++; stats.dropped = dropped; log('dropping clip', dropped); req.socket.destroy(); return; }
         stats.clips++;
         /* A clip heard in another language says which, so a test can tell. */
         return send(200, { ok: true, text: 'Clip of ' + secs + ' s' + (b.lang && b.lang !== 'en' ? ' in ' + b.lang : '') + '.', engine: 'gemini', model: 'mock' });

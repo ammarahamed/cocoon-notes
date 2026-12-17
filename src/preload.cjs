@@ -42,7 +42,7 @@ contextBridge.exposeInMainWorld('cocoon', {
     onBegin: on('meeting:begin'), onShot: on('meeting:shot'), onState: on('meeting:state'),
   },
   meetings: { list: invoke('meetings:list'), openFolder: invoke('meetings:openFolder'), chooseFolder: invoke('meetings:chooseFolder'), onChange: on('meetings:changed') },
-  panel: { collapse: invoke('panel:collapse'), close: invoke('panel:close'), openHome: invoke('panel:openHome'), onConfirmClose: on('panel:confirm-close') },
+  panel: { hover: (on) => ipcRenderer.send('panel:hover', !!on), collapse: invoke('panel:collapse'), close: invoke('panel:close'), openHome: invoke('panel:openHome'), onConfirmClose: on('panel:confirm-close') },
   dock: {
     // used by the panel
     status: invoke('dock:status'), state: (d) => ipcRenderer.send('dock:state', d), level: (d) => ipcRenderer.send('dock:level', d),
@@ -73,7 +73,12 @@ contextBridge.exposeInMainWorld('cocoon', {
   file: { save: invoke('file:save') },
   exports: { sizes: invoke('export:sizes'), doc: invoke('export:doc'), zip: invoke('export:zip'), onProgress: on('export:progress') },
   link: { open: invoke('link:open') },
-  perms: { get: invoke('perms:get'), ask: invoke('perms:ask') },
+  sound: {
+    write: (d) => ipcRenderer.send('sound:write', d), index: (d) => ipcRenderer.send('sound:index', d),
+    status: invoke('sound:status'), read: invoke('sound:read'), save: invoke('sound:save'),
+    rehear: invoke('sound:rehear'), stop: invoke('sound:stop'), forget: invoke('sound:forget'), onProgress: on('sound:progress'), onGone: on('sound:gone'),
+  },
+  perms: { get: invoke('perms:get'), ask: invoke('perms:ask'), renew: invoke('perms:renew') },
   hotkeys: { apply: invoke('hotkeys:apply') },
   calendar: { status: invoke('calendar:status'), upcoming: invoke('calendar:upcoming'), add: invoke('calendar:add'), remove: invoke('calendar:remove'),
     rename: invoke('calendar:rename'), refresh: invoke('calendar:refresh'), start: invoke('calendar:start'), join: invoke('calendar:join'), onChange: on('calendar:changed') },

@@ -170,3 +170,29 @@ export function fitFor(gb, totalGb) {
 export const pickWriter = (totalGb) => WRITE_MODELS.find((m) => m.pick && totalGb >= m.pick[0] && totalGb < m.pick[1]) || WRITE_MODELS[0];
 export const pickHearer = (totalGb) => HEAR_MODELS.find((m) => m.id === (totalGb >= 12 ? 'onnx-community/whisper-large-v3-turbo' : 'onnx-community/whisper-small'));
 export const hearModel = (id) => HEAR_MODELS.find((m) => m.id === id);
+
+/* The backup offline model to suggest: small enough to download without a
+   second thought, good enough to keep a meeting going. English-only
+   meetings get an English model; everything else a multilingual one. */
+export function pickBackup(totalGb, lang) {
+  const big = totalGb >= 16;
+  const id = lang === 'en' ? (big ? 'onnx-community/lite-whisper-large-v3-turbo-ONNX' : 'onnx-community/whisper-small.en')
+    : (big ? 'onnx-community/whisper-large-v3-turbo' : 'onnx-community/whisper-small');
+  return hearModel(id);
+}
+
+/* The downloaded model that stands in when the internet drops: the one
+   chosen as the backup, else the offline model picked in Models, else any
+   downloaded one that can hear this meeting's language. */
+export function backupHearer(s, lang) {
+  const have = s.whisperDownloaded || [];
+  const fits = (id) => {
+    const m = hearModel(id);
+    if (!m) return true;   // a Hugging Face model you added: trust your pick
+    return m.langs === 'multi' || m.langs === lang || (lang === 'any' && m.langs === 'multi');
+  };
+  const id = [s.backupHear, s.whisperModel, ...have].find((x) => x && have.includes(x) && fits(x));
+  if (!id) return null;
+  const m = hearModel(id);
+  return { id, name: m ? m.name : id.split('/').pop() };
+}

@@ -13,6 +13,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getSettings, getKey } from './store.js';
 import { netMessage, isNetError, hostName, isLocal } from './neterr.js';
 import * as P from '../shared/_notetaker_prompts.js';
+import { backupHearer } from '../shared/local-models.js';
 import { TEMPLATE_BY_ID } from '../shared/_notetaker_templates.js';
 import { pickNewest, writingModels, GEMINI_NEWEST_NOW } from '../shared/_gemini_newest.js';
 import { pickNewestGpt, pickNewestClaude, gptModels, claudeModels, gptName, claudeName, GPT_NEWEST_NOW, CLAUDE_NEWEST_NOW } from '../shared/_newest_models.js';
@@ -355,11 +356,43 @@ async function write({ system, text, images, maxTokens = 4096, fast = false, mus
 let localHearFn = null;   // set by main.js: runs Whisper in the hidden engine window
 export function setLocalHear(fn) { localHearFn = fn; }
 
+/* The backup: when the service can't be reached (the Wi-Fi or mobile data
+   drops), a downloaded offline model hears the clip, so the transcript
+   keeps going. After one such failure it stays offline for a minute
+   rather than waiting on the network for every clip, then tries again.
+   Not for the careful pass: live words already have that line. It also
+   steps in when Cocoon Cloud can't answer (a server error) or today's use
+   is used up, so the meeting keeps going either way. */
+let offlineUntil = 0, offlineWhy = 'offline';
+const OFFLINE_WAIT = (process.env.COCOON_NOTES_TEST === '1' && Number(process.env.COCOON_NOTES_OFFLINE_MS)) || 60_000;
+const backupWhen = (code) => code === 'offline' || code === 'quota' || /^http_5/.test(code || '');
+export async function hear(o) {
+  const s = getSettings();
+  const lang = P.LANG_MODES.includes(o.lang) ? o.lang : s.lang;
+  const backup = o.purpose !== 'refine' && s.hear !== 'local' && localHearFn && s.offlineBackup !== false
+    ? backupHearer(s, lang) : null;
+  const offline = async (why) => {
+    const text = await localHearFn(Buffer.from(o.wav), lang, backup.id);
+    return { text: String(text || '').trim(), engine: 'local', model: backup.id, backup: backup.name, why };
+  };
+  if (backup && Date.now() < offlineUntil) return offline(offlineWhy);
+  try {
+    const r = await hearOnline(o);
+    offlineUntil = 0;
+    return r;
+  } catch (e) {
+    if (!backup || !backupWhen(e.code)) throw e;
+    offlineWhy = e.code === 'quota' ? 'quota' : e.code === 'offline' ? 'offline' : 'server';
+    offlineUntil = Date.now() + (offlineWhy === 'quota' ? 30 * 60_000 : OFFLINE_WAIT);
+    return offline(offlineWhy);
+  }
+}
+
 const ISO3 = { si: 'sin', ta: 'tam', en: 'eng' };
 /* What each meeting language means to the writing prompts. */
 const langOpts = (lang) => ({ mixed: P.isLankan(lang), other: P.otherLang(lang) });
 
-export async function hear({ wav, lang, script, prev, purpose, smart, sourceText, names }) {
+async function hearOnline({ wav, lang, script, prev, purpose, smart, sourceText, names }) {
   /* Names known for this meeting (an imported recording, once you've said
      who's who) help the model spell them; they go with the user's words. */
   const base = getSettings();
