@@ -18,7 +18,9 @@
  * MOCK_LIVE_MUTE=1 takes the audio and never answers; MOCK_LIVE_MUTE_AFTER=<s>
  * stops answering after that much audio. MOCK_LIVE_HINDI=1 answers in
  * Hindi letters (language hin), as the real model sometimes does for
- * Sinhala, and the careful pass answers in Sinhala; MOCK_REFINE_FAIL_FIRST=<n>
+ * Sinhala, and the careful pass answers in Sinhala; MOCK_LIVE_TANGLISH=1
+ * writes English in Tamil letters (language tam), and the careful pass
+ * answers in English; MOCK_REFINE_FAIL_FIRST=<n>
  * makes the first n careful passes fail the way Cocoon Cloud does when Gemini
  * is busy (engine none); MOCK_LIVE_REFUSE_LANGS=1 refuses a connection that
  * lists secondary_languages. */
@@ -31,6 +33,7 @@ const DROP = Number(process.env.MOCK_LIVE_DROP || 0);
 const MUTE = process.env.MOCK_LIVE_MUTE === '1';   // take audio, never answer
 const MUTE_AFTER = Number(process.env.MOCK_LIVE_MUTE_AFTER || 0);   // …after this much audio
 const HINDI = process.env.MOCK_LIVE_HINDI === '1';
+const TANGLISH = process.env.MOCK_LIVE_TANGLISH === '1';   // English heard as Tamil letters
 const REFINE_FAIL_FIRST = Number(process.env.MOCK_REFINE_FAIL_FIRST || 0);
 const REFUSE_LANGS = process.env.MOCK_LIVE_REFUSE_LANGS === '1';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
@@ -72,7 +75,7 @@ const server = http.createServer((req, res) => {
         if (b.purpose === 'refine') {
           stats.refines++;
           if (stats.refines <= REFINE_FAIL_FIRST) return send(200, { ok: true, text: '', engine: 'none', note: 'Gemini 503: busy' });
-          return send(200, { ok: true, text: HINDI ? 'හරි, තේරෙනවා (' + secs + ' s).' : 'Refined (' + secs + ' s).', engine: 'gemini', model: 'mock' });
+          return send(200, { ok: true, text: HINDI ? 'හරි, තේරෙනවා (' + secs + ' s).' : TANGLISH ? 'And that is right (' + secs + ' s).' : 'Refined (' + secs + ' s).', engine: 'gemini', model: 'mock' });
         }
         stats.clips++;
         /* A clip heard in another language says which, so a test can tell. */
@@ -138,7 +141,7 @@ server.on('upgrade', (req, socket) => {
     });
     const text = seg.words.map((w) => w.text).join(' ');
     say({ message_type: 'committed_transcript', text });
-    setTimeout(() => say({ message_type: 'committed_transcript_with_timestamps', text, language_code: HINDI ? 'hin' : 'en', words }), 30);
+    setTimeout(() => say({ message_type: 'committed_transcript_with_timestamps', text, language_code: HINDI ? 'hin' : TANGLISH ? 'tam' : 'en', words }), 30);
     info.stretches++;
     seg = null;
   };
@@ -153,7 +156,7 @@ server.on('upgrade', (req, socket) => {
         quiet = 0;
         if (!seg) { seg = { n: ++n, words: [], next: sec }; log('speech', id, 'stretch', seg.n, 'at audio', sec.toFixed(2) + 's', 'wall', Date.now()); }
         while (seg.next <= sec + secs) {
-          seg.words.push({ text: HINDI ? ['हिंदी', 'नहीं', 'धन्यवाद', 'कौन'][seg.words.length % 4] : 'c' + id + 's' + seg.n + 'w' + (seg.words.length + 1), start: seg.next, end: seg.next + 0.35 });
+          seg.words.push({ text: HINDI ? ['हिंदी', 'नहीं', 'धन्यवाद', 'कौन'][seg.words.length % 4] : TANGLISH ? ['அண்ட்', 'ரைட்', 'தட்', 'ஓகே'][seg.words.length % 4] : 'c' + id + 's' + seg.n + 'w' + (seg.words.length + 1), start: seg.next, end: seg.next + 0.35 });
           seg.next += 0.4;
         }
         say({ message_type: 'partial_transcript', text: seg.words.map((w) => w.text).join(' ') });

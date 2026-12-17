@@ -2,7 +2,7 @@
    caught (the real lines from a 16 Dec 2026 meeting where Sinhala came out
    as Hindi and Arabic), and the live model is told which languages to
    expect. Run: npm run test:languages */
-import { offScript, offLanguage } from '../src/shared/script-check.js';
+import { offScript, offLanguage, englishInLocalLetters } from '../src/shared/script-check.js';
 import { query } from '../src/main/live-query.js';
 
 let fails = 0;
@@ -26,6 +26,17 @@ for (const t of ['අද?', 'Hindi නෙමෙයි. Hello, මම කිය�
 eq('a Hindi meeting', offScript('हिंदी।', 'hi'), false);
 eq('an English meeting', offScript('हिंदी।', 'en'), false);
 eq('any language', offScript('हिंदी।', 'any'), false);
+
+/* English in Tamil or Sinhala letters: real lines from a 17 Dec 2026
+   meeting where English speech came out in Tamil letters. */
+for (const t of ['அண்ட் ரைட் தட், ரைட்?', 'சோ யூசுவல்லி அன் ரைடர்ஸ் ல-ஆ.', 'ஆக்ஸெஸ் டு த ஃபைனான்ஸ் ரீல்.', 'ஓகே.', 'திங்ஸ் ரைட். ஸோ...', 'ரிஃபை ஆஹ் ப்ராம்ப்ட் சம்', 'லைக் அ ஃபைன் பிரிக்கெட்.', 'சோ, சோ இஸ்.', 'ஐ மீன் தட் விஜேட் வில்.', 'ஹலோ.', 'ஹேய், த யூசர் ஐடி த விஜய்.', 'அண்ட் ஈவன் ஐ டோன்ட் ஹேவ் எக்ஸெஸ். சோ இட்ஸ் இம்பார்ட்...', 'ஸ்பெ... அ, கெட் அதர்.', 'ඕකේ, සෝ අපි ස්ටාට් කරමු', 'රයිට්, ඉට්ස් ෆයින්']) {
+  eq('English in local letters: ' + t, englishInLocalLetters(t, 'mix'), true);
+}
+/* Real Tamil and Sinhala stay as they are. */
+for (const t of ['செம.', 'ம்.', 'நான் நாளைக்கு வருவேன்', 'இது ரொம்ப நல்லா இருக்கு', 'அவங்க சொன்னது சரிதான்', 'நாம அடுத்த வாரம் பார்க்கலாம்', 'எனக்கு புரியல', 'கொஞ்சம் மெதுவா பேசுங்க', 'சரி, அப்படியே செய்யலாம்', 'உங்க பேரு என்ன?', 'அவர் ரொம்ப சந்தோஷமா இருக்கார்', 'விஜய் நாளைக்கு வருவார்', 'මම හෙට එන්නම්', 'ඔයා කොහෙද ඉන්නේ?', 'අපි ලබන සතියේ හමුවෙමු', 'මට තේරුණේ නැහැ', 'හරි, එහෙම කරමු', 'එකක් දෙන්න', 'මටත් එන්න පුළුවන්', 'Hindi නෙමෙයි. Hello, මම කියන එක තේරෙනවද?', 'අද?', 'Okay, so let us start', 'හරි, තේරෙනවා']) {
+  eq('real Tamil or Sinhala: ' + t, englishInLocalLetters(t, 'mix'), false);
+}
+eq('a Tamil-letters line in an English meeting is not judged', englishInLocalLetters('அண்ட் ரைட் தட்', 'en'), false);
 
 /* The language the live model says it heard. */
 eq('heard as Hindi', offLanguage('hin', 'mix'), true);

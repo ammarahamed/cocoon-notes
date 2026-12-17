@@ -25,7 +25,8 @@ import { Room, parsePeople, uniquePeople, NEW, SURE } from './speakers.js';
 import { followLook, brandEl } from './look.js';
 import { consentText } from '../shared/consent.js';
 import { createConsent } from './panel-consent.js';
-import { offScript, offLanguage } from '../shared/script-check.js';
+import { offScript, offLanguage, englishInLocalLetters } from '../shared/script-check.js';
+const misheardText = (text, lang) => offScript(text, lang) || englishInLocalLetters(text, lang);
 
 const api = window.cocoon;
 const $ = (id) => document.getElementById(id);
@@ -272,7 +273,7 @@ async function liveFinal(who, seg) {
   const seconds = seg.pcm.length / RATE;
   const line = addLine({ who, t: seg.t0, text });
   const lang = $('lang').value;
-  if (wantRefine() && (offScript(text, lang) || offLanguage(seg.language, lang))) markMisheard(line, true);
+  if (wantRefine() && (misheardText(text, lang) || offLanguage(seg.language, lang))) markMisheard(line, true);
   line.voice = useVoice(who) && t && t.lastVoice && room.get(t.lastVoice) ? t.lastVoice : standIn(who);
   line.prevText = t ? t.prev : '';
   if (t) t.prev = text.slice(-300);
@@ -305,7 +306,7 @@ async function liveFinal(who, seg) {
       } else {
         const more = addLine({ who, t: seg.t0 + p.from, text: texts[i] });
         more.voice = p.voice; more.part = p; more.prevText = line.prevText;
-        if (line.misheard && offScript(texts[i], $('lang').value)) markMisheard(more, true);
+        if (line.misheard && misheardText(texts[i], $('lang').value)) markMisheard(more, true);
         all.push(more);
       }
     });
@@ -354,10 +355,10 @@ const REFINE_MIN = 0.5, MISHEARD_MIN = 0.25;   // seconds of sound
 const wantRefine = () => !refineOff && settings.hear === 'cocoon' && REFINE_LANGS.has($('lang').value);
 function refineLater(line, pcm) {
   if (pcm.length < RATE * (line.misheard ? MISHEARD_MIN : REFINE_MIN)) { if (line.misheard) markMisheard(line, false); return; }
-  line.refining = true;
+  line.refining = true; line.retryPending = false;
   if (line.misheard) refineQ.unshift({ line, pcm }); else refineQ.push({ line, pcm });
   clearTimeout(line.refineCap);
-  line.refineCap = setTimeout(() => { line.refining = false; if (line.misheard) markMisheard(line, false); }, 30_000);
+  line.refineCap = setTimeout(() => { line.refining = line.retryPending = false; if (line.misheard) markMisheard(line, false); }, 30_000);
   pumpRefine();
 }
 /* Heard in a script nobody in this meeting writes in: shown faded, with a
@@ -371,7 +372,7 @@ function pumpRefine() {
   while (refining < 2 && refineQ.length) {
     const job = refineQ.shift();
     refining++;
-    refineOne(job).catch(() => {}).finally(() => { refining--; job.line.refining = false; pumpRefine(); });
+    refineOne(job).catch(() => {}).finally(() => { refining--; if (!job.line.retryPending) job.line.refining = false; pumpRefine(); });
   }
 }
 async function refineOne({ line, pcm }) {
@@ -379,12 +380,17 @@ async function refineOne({ line, pcm }) {
   const lang = $('lang').value;
   const r = await api.meeting.hear({ wav: wav(pcm), who: line.who, prev: line.prevText || '', lang, at: line.t, purpose: 'refine' });
   /* Stop for the rest of the meeting only when it can't work today (used
-     up, no access, no key). One failed try is just one: a misheard line
-     gets a second go. */
+     up, no access, no key). One failed try is just one. */
   const stop = r && (['quota', 'bad_code', 'not_approved'].includes(r.error) || (r.engine === 'none' && /daily ceiling|no key/.test(r.note || '')));
   if (stop) { refineOff = true; markMisheard(line, false); return; }
+  /* Failed (a weak connection loses many): every line gets a second go, a
+     misheard one a third, while the line can still change. */
   if (!r || !r.ok || r.engine !== 'gemini') {
-    if (line.misheard && !line.retried && !line.gone) { line.retried = true; setTimeout(() => refineLater(line, pcm), 2000); }
+    line.tries = (line.tries || 0) + 1;
+    if (!line.gone && !line.committed && line.tries < (line.misheard ? 3 : 2)) {
+      line.retryPending = true;   // still busy: not saved before the next try
+      setTimeout(() => refineLater(line, pcm), 2000 * line.tries);
+    }
     else markMisheard(line, false);
     return;
   }
