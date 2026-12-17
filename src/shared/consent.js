@@ -4,7 +4,8 @@
  * it; otherwise an AI service (Cocoon Cloud or the user's own key) gets what's
  * said. A message the user wrote themself is used as they wrote it. */
 
-/* Recording (Settings › Meetings › Recording):
+/* Recording (Settings › Meetings, two switches: Keep the sound for 5 minutes
+ * after, and Save a recording):
  *   off    the sound is held only while it's turned into words;
  *   brief  kept, locked, until 5 minutes after the meeting so a line can be
  *          heard again, then deleted (the default);

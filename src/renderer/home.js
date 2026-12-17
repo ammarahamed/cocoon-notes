@@ -476,18 +476,20 @@ function consentSettings() {
   const spoken = h('textarea', { rows: 3, value: spokenText(S), onchange: (e) => { const v = spokenToSave(e.target.value); save({ consent: { spoken: v } }); if (!v) e.target.value = spokenDefault(S); } });
   const chat = h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } });
   /* Recording or not: the default messages say which, so they change with it. */
-  const rec = select(recordingMode(S), {
-    off: 'No recording',
-    brief: 'Until 5 minutes after, to fix lines',
-    keep: 'Keep a recording (WAV)',
-  }, async (v) => {
-    const was = { spoken: spokenText(S), chat: consentText(S) };
-    const follow = { spoken: was.spoken === spokenDefault(S), chat: was.chat === consentDefault(S) };
+  /* Recording as two switches: keep the sound 5 minutes (to fix lines), and
+     save a recording (which keeps it too). Stored as one setting, `recording`:
+     off | brief | keep. The default messages change with it. */
+  const setRec = async (v) => {
+    const follow = { spoken: spokenText(S) === spokenDefault(S), chat: consentText(S) === consentDefault(S) };
     await save({ recording: v });
+    keepBox.checked = v !== 'off'; saveBox.checked = v === 'keep';
     if (follow.spoken) spoken.value = spokenDefault(S);
     if (follow.chat) chat.value = consentDefault(S);
     if (!follow.spoken || !follow.chat) toast('Your own consent wording stays as you wrote it: check it still says whether you record.');
-  });
+  };
+  const keepSw = toggle(recordingMode(S) !== 'off', (on) => setRec(on ? (saveBox.checked ? 'keep' : 'brief') : 'off'));
+  const saveSw = toggle(recordingMode(S) === 'keep', (on) => setRec(on ? 'keep' : (keepBox.checked ? 'brief' : 'off')));
+  const keepBox = keepSw.querySelector('input'), saveBox = saveSw.querySelector('input');
   const tryBtn = h('button.btn.sm', { onclick: async () => {
     if (!('speechSynthesis' in window)) return;
     if (speechSynthesis.speaking) { speechSynthesis.cancel(); tryBtn.textContent = 'Try it'; return; }
@@ -499,8 +501,9 @@ function consentSettings() {
     speechSynthesis.speak(u);
   } }, 'Try it');
   return h('div', null,
-    setrow('Recording', 'No recording: the sound is held only while it’s turned into words, a few seconds at a time. Until 5 minutes after: it’s kept on this computer, locked with a key only the app holds, so you can hear any line again in another language; then it’s deleted. Keep a recording: the same, and when the meeting ends it’s also saved as a WAV in the meeting’s folder (about 115 MB an hour). The consent messages below say which one you chose.', rec),
-    setrow('Consent at the start', 'When notes start, the panel asks you to tell everyone, or says it out loud for you. Then it listens for a minute: if someone says no, it asks whether to stop and delete the meeting or keep going. What happened is kept with the meeting.',
+    setrow('Keep the sound for 5 minutes after', 'So you can hear any line again in another language, during the meeting and for 5 minutes after it. It stays on this computer, locked with a key only the app holds, then it’s deleted. Off: the sound is only used while it’s turned into words.', keepSw),
+    setrow('Save a recording', 'When the meeting ends, a WAV of it (about 115 MB an hour) goes in the meeting’s folder and plays on its page. Turns on the switch above too. The consent messages below say whether you record.', saveSw),
+    setrow('Consent at the start', 'When notes start, the panel asks you to tell everyone, or says it out loud for you. Then it listens for a minute: if someone says no, it asks whether to carry on with notes only (no recording), stop and delete the meeting, or keep going. What happened is kept with the meeting.',
       select(consentMode(S), { remind: 'Remind me', speak: 'Say it for me', off: 'Off' }, (v) => save({ consent: { mode: v } }))),
     h('label.field', { style: 'margin-top:10px' }, h('span', 'What it says out loud'), spoken),
     h('div.row', { style: 'gap:8px;margin-top:6px;align-items:center' }, tryBtn,
@@ -1597,7 +1600,7 @@ async function settingsView(arg) {
 
   const POLICY = 'https://mycocoon.life/privacy#notes';
   page.append(h('h2.section', 'Privacy'), h('div.card.privacy-card',
-    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. A meeting’s sound is kept as you choose in Settings › Meetings › Recording: not at all, until 5 minutes after it ends (locked with a key that exists only in the app’s memory, then deleted), or as a recording in the meeting’s folder. The app sends Cocoon no analytics.'),
+    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. A meeting’s sound is kept as you choose in Settings › Meetings: until 5 minutes after it ends (locked with a key that exists only in the app’s memory, then deleted), as a recording in the meeting’s folder, or not at all. The app sends Cocoon no analytics.'),
     h('p', h('b', 'Who hears the audio is your choice. '), 'A model on this computer: nothing leaves it. Your own key: it goes straight to that service. Cocoon Cloud: it passes to our AI providers to be transcribed and written up, and isn’t stored.'),
     h('p', h('b', 'Cocoon keeps only what Cocoon Cloud needs: '), 'your email, name, access code and how many meetings you start each day. Your keys and calendar link stay encrypted on this computer.'),
     h('p.hint', 'Tell people when you’re taking notes. ', h('a', { href: POLICY, target: '_blank' }, 'Read the privacy policy'))));

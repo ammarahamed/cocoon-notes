@@ -9,12 +9,12 @@
  *     screenshots/     001.jpg, 002.jpg …
  *     recording/       an imported recording, only if you chose to keep a copy,
  *                      or Recording.wav of a live meeting, only with
- *                      Settings › Meetings › Recording › Keep a recording
+ *                      Settings › Meetings › Save a recording
  *                      (or Save a copy on the meeting's page)
  *
  * Otherwise a live meeting's sound is never written here: it is kept, locked,
  * in the app's own data folder until 5 minutes after (sound.js), or held in
- * memory only, as Settings › Meetings › Recording says. */
+ * memory only, as the switches in Settings › Meetings say. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { shell } from 'electron';

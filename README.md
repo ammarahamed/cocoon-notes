@@ -10,10 +10,9 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 - A slim panel sits at the edge of your screen. It hears your microphone ("Me") and the call's sound ("Them"), so nothing joins Zoom, Meet or Teams and nobody sees a recorder in the participant list.
 - Live words: with Cocoon Cloud or your own ElevenLabs key, words appear as people speak and settle into timed lines when they pause. In Sinhala and the Sri Lankan mix, Cocoon Cloud hears each line again more carefully a few seconds later. Each word in its own script, or in Roman letters for Singlish and Tanglish.
 - Heard in the wrong language? Click a line's time (or the small language tag beside a new line) and pick another: that line's own audio is heard again in that language. Tick "And every line after this one" to hear the rest of the meeting again from there, or "Also for the rest of the meeting" to switch the meeting too.
-- Recording is your choice, in Settings › Meetings › Recording:
-  - **No recording**: the sound is held only while it's turned into words. Only the last 20 seconds of a new line can be heard again.
-  - **Until 5 minutes after** (the default): the sound is kept, locked with a key that exists only in the app's memory, then deleted. In those 5 minutes the meeting's page can hear it again from any line in another language and rewrite the notes, or save a copy.
-  - **Keep a recording**: the same, and when the meeting ends a WAV of it (about 115 MB an hour) is saved in the meeting's folder and plays on the meeting's page.
+- Recording is your choice, with two switches in Settings › Meetings:
+  - **Keep the sound for 5 minutes after** (on by default): the sound is kept, locked with a key that exists only in the app's memory, then deleted. In those 5 minutes the meeting's page can hear it again from any line in another language and rewrite the notes, or save a copy. Off: the sound is held only while it's turned into words, and only the last 20 seconds of a new line can be heard again.
+  - **Save a recording** (off by default): when the meeting ends a WAV of it (about 115 MB an hour) is saved in the meeting's folder and plays on the meeting's page.
 - The consent messages, spoken and for the chat, say which one is on. If someone minds the recording, **Notes only, no recording** on the consent card deletes the sound kept so far and keeps no more, while the notes go on.
 - The meeting being recorded shows at the top of Meetings with its running time; click it to bring the panel forward.
 - Type your own notes while you listen. Whatever you write steers the AI notes, and ⌘/Ctrl+Enter stamps the time.
@@ -112,7 +111,7 @@ Built by [Cocoon](https://mycocoon.life). Free and open for all, under the Apach
 
 **When the internet drops**
 - Download an offline hearing model once (the app suggests one that fits your computer) and it becomes your backup: if the Wi-Fi or mobile data drops, or Cocoon Cloud can't answer, it keeps transcribing on this computer. Lines it heard say "heard offline", and they're heard again by your usual model once the connection is back. Settings live in Models › Backup when the internet drops.
-- No offline model? Lines that can't get through wait, saying "No connection", and are heard from the meeting's kept sound once you're back (tried every 30 seconds, and once more when you stop). With Recording set to No recording, up to 45 minutes of their sound waits in memory instead.
+- No offline model? Lines that can't get through wait, saying "No connection", and are heard from the meeting's kept sound once you're back (tried every 30 seconds, and once more when you stop). With Keep the sound turned off, up to 45 minutes of their sound waits in memory instead.
 
 **Keeping up to date**
 - Once a day the app asks mycocoon.life whether a newer version is out, sending only its own version number. When there is one, a note appears in the sidebar with **Download** and **Later**, and your computer shows one notification.
@@ -286,10 +285,10 @@ build/          App and tray icons
 
 ## Privacy
 
-- What happens to a meeting's sound is your choice (Settings › Meetings › Recording), and the consent messages say which:
-  - **No recording**: it's held in memory only while it's turned into words, then dropped.
-  - **Until 5 minutes after** (the default): it's written to the app's own data folder under a random name, locked (AES-256) with a key that exists only in the app's memory, and deleted 5 minutes after the meeting, when the app quits, and at the next start if a crash left anything (unreadable without the key). It's never sent anywhere new: hearing a line again goes to the same hearing model.
-  - **Keep a recording**: as above, and a plain WAV is also saved in the meeting's folder, like your transcript and notes. Delete it like any file.
+- What happens to a meeting's sound is your choice (two switches in Settings › Meetings), and the consent messages say which:
+  - **Both off**: it's held in memory only while it's turned into words, then dropped.
+  - **Keep the sound for 5 minutes after** (the default): it's written to the app's own data folder under a random name, locked (AES-256) with a key that exists only in the app's memory, and deleted 5 minutes after the meeting, when the app quits, and at the next start if a crash left anything (unreadable without the key). It's never sent anywhere new: hearing a line again goes to the same hearing model.
+  - **Save a recording**: as above, and a plain WAV is also saved in the meeting's folder, like your transcript and notes. Delete it like any file.
 - **Save a copy** on a meeting's page, in its first 5 minutes, also keeps a WAV, only when you choose it.
 - Audio goes only to the chosen hearing model and isn't stored by Cocoon Cloud. With live words, the app streams the meeting's sound to the live speech model while you record, over a connection opened with a token that works once; otherwise it sends short clips. With local models, nothing leaves the device.
 - Transcripts, notes, screenshots, sketches and photos are stored as plain files on the device. Deleting a meeting or a picture moves it to the Trash.

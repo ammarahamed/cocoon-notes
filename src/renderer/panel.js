@@ -266,7 +266,7 @@ function makeTrack(who, stream) {
    which keeps it locked until 5 minutes after the meeting so any line can
    be heard again. Each input keeps its own clock in meeting time. */
 /* Off, until 5 minutes after, or kept as a recording: as the meeting began
-   (Settings › Meetings › Recording), or off once you chose notes only. */
+   (Settings › Meetings: Keep the sound / Save a recording), or off once you chose notes only. */
 const soundOn = () => !!(M && settings && (M.soundMode || recordingMode(settings)) !== 'off');
 const soundKept = () => soundOn() && (state === 'live' || state === 'paused');
 function keepFrame(t, pcm) {
