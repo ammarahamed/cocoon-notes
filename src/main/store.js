@@ -61,7 +61,8 @@ const DEFAULTS = {
   typingGranted: false,       // so has Accessibility (dictation typing)
   permTipFor: '',             // the version whose 'permission went off' card was dismissed
   privacyFade: 80,            // the panel's opacity (%) while privacy mode is on; 100 = solid
-  recording: 'brief',         // off | brief (kept, locked, until 5 min after) | keep (also a WAV in the meeting's folder): shared/consent.js
+  recording: 'brief',          // off | brief (kept, locked, after the meeting) | keep (also a WAV in the meeting's folder): shared/consent.js
+  soundUntil: 'minutes',      // minutes (5 after the meeting) | checked (until Done checking, 24 h at most)
   meetingView: 'transcript',    // transcript | quiet (Just record: nothing to read until the meeting ends)
   panelSide: 'right',
   panelPinned: true,

@@ -661,8 +661,10 @@ input.cal-me { max-width: 280px; }
 .consent-rec .no { color: var(--red-ink); font-weight: 600; }
 .consent-rec .yes { color: var(--green-ink); font-weight: 600; }
 
-/* The meeting's sound, kept for 5 minutes after (home.js soundBar). */
+/* The meeting's sound, kept after the meeting (home.js soundBar). */
 .sound-bar { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 12px 0 4px; display: grid; gap: 8px; font-size: 13px; background: var(--white); }
 .sound-bar b { font-variant-numeric: tabular-nums; }
+.sound-bar.checked { color: var(--soft-ink); }
+.sound-done { border-top: 1px dashed var(--line); padding-top: 10px; }
 .rec-file { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
 .rec-file audio { flex: 1; min-width: 0; height: 34px; }

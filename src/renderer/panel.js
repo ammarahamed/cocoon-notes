@@ -1049,7 +1049,7 @@ async function stop() {
   await api.meeting.end();
   state = 'done'; setStatus();
   $('clock').textContent = fmt(elapsed());
-  if (soundOn()) setTimeout(() => toast((M && M.soundMode === 'keep' ? 'The recording is saved in the meeting’s folder. ' : 'The sound is kept for 5 minutes, then deleted. ') + 'Wrong language somewhere? Open the meeting in Cocoon Notes to hear it again from any line.'), 2500);
+  if (soundOn()) setTimeout(() => toast((M && M.soundMode === 'keep' ? 'The recording is saved in the meeting’s folder. ' : settings && settings.soundUntil === 'checked' ? 'The sound is kept, locked, until you’ve checked the meeting. ' : 'The sound is kept for 5 minutes, then deleted. ') + (settings && settings.soundUntil === 'checked' ? 'Open it in Cocoon Notes to hear any line again, then press Done checking.' : 'Wrong language somewhere? Open the meeting in Cocoon Notes to hear it again from any line.')), 2500);
   tab('notes');
   write();
 }

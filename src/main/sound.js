@@ -10,7 +10,15 @@
  * meeting ends, when the app quits, and at the next start if anything is
  * left. Nothing here is sent anywhere: a line heard again goes to the same
  * hearing model as before. "Save a copy" is the one way to keep the sound,
- * as a WAV in the meeting's folder, and only because you asked. */
+ * as a WAV in the meeting's folder, and only because you asked.
+ *
+ * "Until I've checked it" (Settings › Meetings): the sound waits, still
+ * locked, until you press Done checking on the meeting's page, and goes 24
+ * hours after the meeting if you don't. To get through a quit, the lock's
+ * key is then sealed with the computer's keychain (main.js setSealer) and
+ * kept beside the files in meta.json; without that seal, or if the keychain
+ * won't open it again (a new build of the app, until it is Developer ID
+ * signed), the sound is deleted as before. */
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,10 +26,16 @@ import { app } from 'electron';
 
 export const RATE = 16000;
 export const KEEP_AFTER_MS = (process.env.COCOON_NOTES_TEST === '1' && Number(process.env.COCOON_NOTES_SOUND_MS)) || 5 * 60_000;
+export const REVIEW_MS = (process.env.COCOON_NOTES_TEST === '1' && Number(process.env.COCOON_NOTES_REVIEW_MS)) || 24 * 3600_000;
 const MAX_BYTES = 6 * 3600 * RATE * 2;   // six hours a track
 const TRACKS = new Set(['me', 'them']);
-const kept = new Map();   // meeting id -> { key, dir, tracks: { who: { fd, nonce, base, size } }, index, ended, timer }
+const kept = new Map();   // meeting id -> { key, dir, tracks: { who: { fd, nonce, base, size } }, index, ended, deleteAt, review, sealed, timer }
 let onGone = () => {};
+let sealer = null;        // { seal(text) -> base64, unseal(base64) -> text }, from the keychain
+let sweeper = null;
+
+/* The keychain's lock for the key of a sound kept until checked. */
+export function setSealer(s) { sealer = s && s.seal && s.unseal ? s : null; }
 
 const root = () => path.join(app.getPath('userData'), 'sound');
 
@@ -38,15 +52,111 @@ export function begin(id) {
   if (kept.has(id)) return;
   const dir = path.join(root(), crypto.randomUUID());
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  kept.set(id, { key: crypto.randomBytes(32), dir, tracks: {}, index: [], ended: 0, timer: null });
+  kept.set(id, { key: crypto.randomBytes(32), dir, tracks: {}, index: [], ended: 0, deleteAt: 0, review: false, sealed: false, timer: null });
+  sweep.start();
 }
 
-export function end(id) {
+/* Timers can sleep through a laptop's sleep: a minute's check catches up. */
+function arm(id, e) {
+  clearTimeout(e.timer);
+  e.timer = setTimeout(() => drop(id), Math.min(2 ** 31 - 1, Math.max(0, e.deleteAt - Date.now())));
+}
+const sweep = {
+  start() { if (!sweeper) { sweeper = setInterval(sweep.run, 60_000); if (sweeper.unref) sweeper.unref(); } },
+  run() { for (const [id, e] of [...kept]) if (e.ended && Date.now() >= e.deleteAt) drop(id); },
+};
+
+/* untilChecked: kept until Done checking (done()), 24 hours at most. */
+export async function end(id, { untilChecked = false } = {}) {
   const e = kept.get(id);
   if (!e || e.ended) return;
   e.ended = Date.now();
-  e.timer = setTimeout(() => drop(id), KEEP_AFTER_MS);
+  e.review = !!untilChecked;
+  e.deleteAt = e.ended + (e.review ? REVIEW_MS : KEEP_AFTER_MS);
+  arm(id, e);
+  if (e.review) await persist(id, e);
 }
+
+/* The key, sealed by the keychain, and where each track starts, so the
+   sound can be opened again after a quit. No seal, no file: then it is only
+   kept while the app runs. */
+async function persist(id, e) {
+  if (!sealer || !e.review || !kept.has(id)) return false;
+  try {
+    const key = await sealer.seal(e.key.toString('base64'));
+    if (!key || !kept.has(id)) return false;
+    const tracks = {};
+    for (const [who, t] of Object.entries(e.tracks)) tracks[who] = { nonce: t.nonce.toString('hex'), base: t.base, size: t.size };
+    const meta = { v: 1, id, ended: e.ended, deleteAt: e.deleteAt, key, tracks, index: e.index };
+    const f = path.join(e.dir, 'meta.json');
+    fs.writeFileSync(f + '.part', JSON.stringify(meta), { mode: 0o600 });
+    fs.renameSync(f + '.part', f);
+    e.sealed = true;
+    return true;
+  } catch { e.sealed = false; return false; }
+}
+
+/* Start of the app: no meeting is running. A sound kept until checked comes
+   back if its time isn't up and the keychain opens its key; anything else is
+   deleted (a crash's leftovers were locked with a key that's gone). */
+export async function restore() {
+  let names = [];
+  try { names = fs.readdirSync(root()); } catch { return []; }
+  const back = [];
+  for (const name of names) {
+    const dir = path.join(root(), name);
+    if ([...kept.values()].some((e) => e.dir === dir)) continue;
+    let meta = null, key = null;
+    try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch { meta = null; }
+    if (meta && sealer && meta.id && !kept.has(meta.id) && Number(meta.deleteAt) > Date.now()) {
+      try { key = Buffer.from(String(await sealer.unseal(meta.key) || ''), 'base64'); } catch { key = null; }
+    }
+    const tracks = {};
+    let ok = !!key && key.length === 32;
+    if (ok) {
+      try {
+        for (const [who, t] of Object.entries(meta.tracks || {})) {
+          if (!TRACKS.has(who)) continue;
+          tracks[who] = { fd: fs.openSync(path.join(dir, who + '.pcm'), 'r'), nonce: Buffer.from(String(t.nonce), 'hex'), base: Number(t.base) || 0, size: Number(t.size) || 0 };
+        }
+      } catch { ok = false; }
+    }
+    if (!ok) {
+      for (const t of Object.values(tracks)) { try { fs.closeSync(t.fd); } catch { /* closed */ } }
+      if (key) key.fill(0);
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ }
+      continue;
+    }
+    const e = { key, dir, tracks, index: Array.isArray(meta.index) ? meta.index : [], ended: Number(meta.ended) || Date.now(), deleteAt: Number(meta.deleteAt), review: true, sealed: true, timer: null };
+    kept.set(meta.id, e);
+    arm(meta.id, e);
+    back.push(meta.id);
+  }
+  if (back.length) sweep.start();
+  return back;
+}
+
+/* The app is quitting: a sound kept until checked, with its key sealed,
+   stays for the next start; everything else goes now. */
+export function quit() {
+  let stays = 0;
+  for (const [id, e] of [...kept]) {
+    if (e.ended && e.review && e.sealed && Date.now() < e.deleteAt) {
+      clearTimeout(e.timer);
+      for (const t of Object.values(e.tracks)) { try { fs.closeSync(t.fd); } catch { /* closed */ } }
+      e.key.fill(0);
+      kept.delete(id);
+      stays++;
+    } else drop(id);
+  }
+  return stays;
+}
+
+/* Done checking: the sound goes now. */
+export const done = (id) => drop(id);
+
+/* Sounds kept until checked, for the Meetings list. */
+export const waiting = () => [...kept].filter(([, e]) => e.ended && e.review).map(([id, e]) => ({ id, until: e.deleteAt }));
 
 export function drop(id) {
   const e = kept.get(id);
@@ -66,7 +176,7 @@ export function status(id) {
   const e = kept.get(id);
   if (!e) return { kept: false };
   const seconds = Math.max(0, ...Object.values(e.tracks).map((t) => (t.base + t.size) / 2 / RATE));
-  return { kept: true, live: !e.ended, left: e.ended ? Math.max(0, e.ended + KEEP_AFTER_MS - Date.now()) : null, seconds };
+  return { kept: true, live: !e.ended, left: e.ended ? Math.max(0, e.deleteAt - Date.now()) : null, until: e.ended ? e.deleteAt : null, untilChecked: !!e.review, sealed: !!e.sealed, seconds };
 }
 
 /* CTR keystream from any byte of the file: each track has its own nonce. */
@@ -132,11 +242,13 @@ export function read(id, who, from, to) {
 }
 
 /* Which input each saved line came from and how long it ran, so a line can
-   be heard again after the meeting. Kept in memory only. */
+   be heard again after the meeting. In memory, and in meta.json with a sound
+   kept until checked. */
 export function setIndex(id, lines) {
   const e = kept.get(id);
   if (!e || !Array.isArray(lines)) return;
   e.index = lines.slice(0, 20000).map((l) => ({ t: Number(l.t) || 0, from: Number(l.from ?? l.t) || 0, dur: Math.min(120, Math.max(0, Number(l.dur) || 0)), src: TRACKS.has(l.src) ? l.src : 'me' }));
+  if (e.ended && e.review) persist(id, e);
 }
 export const index = (id) => (kept.get(id) || {}).index || [];
 

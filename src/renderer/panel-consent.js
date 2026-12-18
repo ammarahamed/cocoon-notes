@@ -12,7 +12,7 @@
  * Cocoon Notes isn't in the call, so it can't ask the others directly: it
  * speaks through this computer's speakers, which the microphone (and so the
  * call) picks up, unless you wear headphones. */
-import { consentMode, recordingMode, spokenText, consentText, soundsLikeAnnouncement, readReplies, stripAnnouncement, tokens, pickVoice, REPLY_WINDOW } from '../shared/consent.js';
+import { consentMode, recordingMode, untilChecked, spokenText, consentText, soundsLikeAnnouncement, readReplies, stripAnnouncement, tokens, pickVoice, REPLY_WINDOW } from '../shared/consent.js';
 
 const GRACE = 12;                 // seconds after the window for late lines to arrive
 const UNDECIDED = new Set(['not-announced', 'listening']);
@@ -54,7 +54,7 @@ export function createConsent(ctx) {
       announced(old.announced.how, old.announced.t, old.announced.text, true);
       return;
     }
-    rec = { mode, recording: recordingMode(s), at: new Date().toISOString(), announced: null, replies: [], outcome: 'not-announced' };
+    rec = { mode, recording: recordingMode(s), until: untilChecked(s) ? 'checked' : 'minutes', at: new Date().toISOString(), announced: null, replies: [], outcome: 'not-announced' };
     save();
     stage = 'ask'; askAt = ctx.elapsed();
     render();

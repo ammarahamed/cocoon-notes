@@ -248,6 +248,9 @@ async function meetings(arg) {
   content.append(page);
   if (finder.value) finder.run();
   let items = [], filter = (arg && arg.filter) || 'all', newest = true;
+  /* Meetings whose sound waits to be checked (Settings › Meetings › Delete the sound). */
+  let toCheck = new Map();
+  const loadToCheck = async () => { toCheck = new Map(((await api.sound.waiting().catch(() => [])) || []).map((w) => [w.id, w.until])); };
   /* The meeting being recorded right now sits at the top, with its clock
      running; a click brings its panel forward. */
   let live = null;
@@ -265,8 +268,10 @@ async function meetings(arg) {
     const draft = !m.hasNotes;
     const needs = m.imported && m.imported.status === 'who';
     const stopped = m.imported && ['stopped', 'failed'].includes(m.imported.status);
+    const checkBy = toCheck.get(m.id);
     const sub = needs ? [h('span.tag.violet', 'Needs names'), ' Say who each voice is to get the notes']
       : stopped ? [h('span.tag', 'Import stopped'), ' Open it to start again']
+      : checkBy ? [h('span.tag.amber', { title: 'The sound is kept, locked, until you press Done checking on the meeting’s page, or until ' + new Date(checkBy).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) }, 'To check'), ' ', draft ? 'No notes yet' : whoLine(m) || m.preview || 'Notes ready']
       : draft ? 'No notes yet' : whoLine(m) || m.preview || 'Notes ready';
     const pin = h('button.pin' + (m.pinned ? '.on' : ''), { title: m.pinned ? 'Unpin' : 'Pin it to the top of Pinned', 'aria-label': m.pinned ? 'Unpin' : 'Pin', 'aria-pressed': String(!!m.pinned),
       onclick: async (e) => {
@@ -288,10 +293,12 @@ async function meetings(arg) {
     const pinned = items.filter((m) => m.pinned), drafts = items.filter((m) => !m.hasNotes && !(live && m.id === live.id));
     bar.innerHTML = '';
     const pill = (key, label, n) => h('button.fpill' + (filter === key ? '.on' : ''), { onclick: () => { filter = key; draw(); } }, label, n ? h('span', String(n)) : null);
-    bar.append(pill('all', 'All meetings', items.length), pill('pinned', 'Pinned', pinned.length), pill('drafts', 'Drafts', drafts.length), h('div.grow'),
+    const checks = items.filter((m) => toCheck.has(m.id));
+    bar.append(pill('all', 'All meetings', items.length), pill('pinned', 'Pinned', pinned.length), pill('drafts', 'Drafts', drafts.length),
+      checks.length || filter === 'check' ? pill('check', 'To check', checks.length) : null, h('div.grow'),
       h('button.sort', { onclick: () => { newest = !newest; draw(); }, title: 'Change the order' }, icon('sort'), newest ? 'Newest first' : 'Oldest first'));
     bar.classList.toggle('hidden', !items.length);
-    const shown = (filter === 'pinned' ? pinned : filter === 'drafts' ? drafts : items).slice()
+    const shown = (filter === 'pinned' ? pinned : filter === 'drafts' ? drafts : filter === 'check' ? checks : items).slice()
       .sort((a, b) => (newest ? 1 : -1) * String(b.started).localeCompare(String(a.started)));
     list.innerHTML = '';
     if (!items.length) {
@@ -314,13 +321,16 @@ async function meetings(arg) {
   }
   live = await api.meeting.current().catch(() => null);
   items = await api.meetings.list('');
+  await loadToCheck();
   coming.setMeetings(items);
   draw();
+  const offGone = api.sound.onGone(async () => { if (!page.isConnected) { offGone(); return; } await loadToCheck(); draw(); });
   /* A meeting starting or stopping redraws the list; the clock ticks. */
   const offState = api.meeting.onState(async () => {
     if (!page.isConnected) { offState(); return; }
     live = await api.meeting.current().catch(() => null);
     items = await api.meetings.list('');
+    setTimeout(async () => { if (page.isConnected) { await loadToCheck(); draw(); } }, 400);   // the sound is handed over just after the stop
     draw();
   });
   const tick = setInterval(() => {
@@ -498,7 +508,7 @@ function consentRecord(c) {
     (c.replies || []).length
       ? h('ul', (c.replies || []).map((r) => h('li', h('span.hint', at(r.t || 0) + ' '), h('b', (r.who || 'Someone') + ': '), '“' + r.text + '”', r.said === 'no' ? h('span.no', ' sounded like no') : r.said === 'yes' ? h('span.yes', ' sounded like yes') : null)))
       : a ? h('p.hint', 'No replies were heard in the minute after.') : null,
-    c.recording ? h('p.hint', 'Recording when it was announced: ' + ({ off: 'none', brief: 'kept until 5 minutes after, then deleted', keep: 'kept as a recording' })[c.recording] + '.') : null,
+    c.recording ? h('p.hint', 'Recording when it was announced: ' + (c.recording === 'brief' && c.until === 'checked' ? 'kept until the meeting was checked (a day at most), then deleted' : ({ off: 'none', brief: 'kept until 5 minutes after, then deleted', keep: 'kept as a recording' })[c.recording]) + '.') : null,
     c.decidedBy === 'you' ? h('p.hint', c.outcome === 'agreed' ? 'You marked that everyone agreed.' : c.outcome === 'no-recording' ? 'You stopped the recording and kept taking notes.' : 'You chose to keep going.') : null,
     h('p.hint', 'Read from the transcript, so it can miss or mishear a reply.'));
   const tag = h('button.tag.consent-tag' + (color ? '.' + color : ''), { type: 'button', title: 'Consent at the start: show what was said', onclick: () => box.classList.toggle('hidden') }, word);
@@ -510,20 +520,26 @@ function consentSettings() {
   const spoken = h('textarea', { rows: 3, value: spokenText(S), onchange: (e) => { const v = spokenToSave(e.target.value); save({ consent: { spoken: v } }); if (!v) e.target.value = spokenDefault(S); } });
   const chat = h('textarea', { rows: 3, value: consentText(S), onchange: (e) => { const v = consentToSave(S, e.target.value); save({ consentText: v }); if (!v) e.target.value = consentDefault(S); } });
   /* Recording or not: the default messages say which, so they change with it. */
-  /* Recording as two switches: keep the sound 5 minutes (to fix lines), and
-     save a recording (which keeps it too). Stored as one setting, `recording`:
-     off | brief | keep. The default messages change with it. */
-  const setRec = async (v) => {
+  /* Recording as two switches: keep the sound after the meeting (to fix
+     lines), and save a recording (which keeps it too). Stored as one setting,
+     `recording`: off | brief | keep, plus how long the locked sound stays,
+     `soundUntil`: minutes | checked. The default messages change with them. */
+  const setRec = async (patch) => {
     const follow = { spoken: spokenText(S) === spokenDefault(S), chat: consentText(S) === consentDefault(S) };
-    await save({ recording: v });
-    keepBox.checked = v !== 'off'; saveBox.checked = v === 'keep';
+    await save(patch);
+    keepBox.checked = recordingMode(S) !== 'off'; saveBox.checked = recordingMode(S) === 'keep';
+    untilRow.classList.toggle('hidden', recordingMode(S) === 'off');
     if (follow.spoken) spoken.value = spokenDefault(S);
     if (follow.chat) chat.value = consentDefault(S);
-    if (!follow.spoken || !follow.chat) toast('Your own consent wording stays as you wrote it: check it still says whether you record.');
+    if (!follow.spoken || !follow.chat) toast('Your own consent wording stays as you wrote it: check it still says whether you record, and for how long.');
   };
-  const keepSw = toggle(recordingMode(S) !== 'off', (on) => setRec(on ? (saveBox.checked ? 'keep' : 'brief') : 'off'));
-  const saveSw = toggle(recordingMode(S) === 'keep', (on) => setRec(on ? 'keep' : (keepBox.checked ? 'brief' : 'off')));
+  const keepSw = toggle(recordingMode(S) !== 'off', (on) => setRec({ recording: on ? (saveBox.checked ? 'keep' : 'brief') : 'off' }));
+  const saveSw = toggle(recordingMode(S) === 'keep', (on) => setRec({ recording: on ? 'keep' : (keepBox.checked ? 'brief' : 'off') }));
   const keepBox = keepSw.querySelector('input'), saveBox = saveSw.querySelector('input');
+  const untilSel = select(S.soundUntil === 'checked' ? 'checked' : 'minutes',
+    { minutes: '5 minutes after', checked: 'When I’ve checked it' }, (v) => setRec({ soundUntil: v }));
+  const untilRow = setrow('Delete the sound', '5 minutes after the meeting, or when you’ve checked it: the meeting shows “To check”, and its page has a Done checking button. Press it once the transcript is right, changed or not, and the sound is deleted then. If you don’t, it goes 24 hours after the meeting. While it waits, its key is kept in ' + (S.platform === 'darwin' ? 'your Mac’s keychain' : 'your Windows account’s key store') + ', so it lasts through quitting the app.', untilSel);
+  if (recordingMode(S) === 'off') untilRow.classList.add('hidden');
   const tryBtn = h('button.btn.sm', { onclick: async () => {
     if (!('speechSynthesis' in window)) return;
     if (speechSynthesis.speaking) { speechSynthesis.cancel(); tryBtn.textContent = 'Try it'; return; }
@@ -535,7 +551,8 @@ function consentSettings() {
     speechSynthesis.speak(u);
   } }, 'Try it');
   return h('div', null,
-    setrow('Keep the sound for 5 minutes after', 'So you can hear any line again in another language, during the meeting and for 5 minutes after it. It stays on this computer, locked with a key only the app holds, then it’s deleted. Off: the sound is only used while it’s turned into words.', keepSw),
+    setrow('Keep the sound after the meeting', 'So you can hear any line again in another language, during the meeting and after it. It stays on this computer, locked, then it’s deleted. Off: the sound is only used while it’s turned into words.', keepSw),
+    untilRow,
     setrow('Save a recording', 'When the meeting ends, a WAV of it (about 115 MB an hour) goes in the meeting’s folder and plays on its page. Turns on the switch above too. The consent messages below say whether you record.', saveSw),
     setrow('Consent at the start', 'When notes start, the panel asks you to tell everyone, or says it out loud for you. Then it listens for a minute: if someone says no, it asks whether to carry on with notes only (no recording), stop and delete the meeting, or keep going. What happened is kept with the meeting.',
       select(consentMode(S), { remind: 'Remind me', speak: 'Say it for me', off: 'Off' }, (v) => save({ consent: { mode: v } }))),
@@ -668,16 +685,24 @@ async function detail(arg) {
     return box;
   }
   function fname(ext) { return (title.value || 'Meeting notes').replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' ' + (m.started || '').slice(0, 10) + '.' + ext; }
-  /* The meeting's sound, kept until 5 minutes after it ends (sound.js):
+  /* The meeting's sound, kept until 5 minutes after it ends, or until Done checking (sound.js):
      hear it again from any line, in another language, or save a copy. */
   function soundBar() {
     const bar = h('div.sound-bar.hidden');
     (async () => {
       const st = await api.sound.status(id).catch(() => null);
+      /* Checked: a quiet line saying the sound is gone, for good. */
+      const checkedLine = (at) => h('div.sound-bar.checked', h('b', 'Checked' + (at ? ' ' + new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '') + '. '), 'The meeting’s sound is deleted. The transcript and notes stay as they are.');
+      if ((!st || !st.kept) && m.soundChecked && page.isConnected) { bar.replaceWith(checkedLine(m.soundChecked)); return; }
       if (!st || !st.kept || st.live || !page.isConnected) return;   // while it runs, the panel does this
       const ends = Date.now() + (st.left || 0);
       const left = h('b');
-      const tick = () => { const s = Math.max(0, Math.round((ends - Date.now()) / 1000)); left.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+      /* Kept until checked: the time it goes, not a countdown. */
+      const when = (t) => { const d = new Date(t), now = new Date(); const day = d.toDateString() === now.toDateString() ? 'today' : 'tomorrow'; return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' ' + day; };
+      const tick = () => {
+        if (st.untilChecked) { left.textContent = when(ends); return; }
+        const s = Math.max(0, Math.round((ends - Date.now()) / 1000)); left.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      };
       tick();
       const timer = setInterval(() => { if (!page.isConnected) { clearInterval(timer); return; } tick(); }, 1000);
       const opts = {};
@@ -687,7 +712,14 @@ async function detail(arg) {
         const t = String(Number(x[1]) * 60 + Number(x[2]));
         if (!(t in opts)) opts[t] = x[1] + ':' + x[2] + '  ' + x[3] + ': ' + x[4].slice(0, 40) + (x[4].length > 40 ? '…' : '');
       }
-      if (!Object.keys(opts).length) return;
+      if (!Object.keys(opts).length) {
+        /* No lines to hear again, but a sound kept until checked still needs its Done. */
+        if (!st.untilChecked) return;
+        const b = h('button.btn.green.sm', { onclick: async () => { b.disabled = true; await api.sound.done(id).catch(() => {}); bar.remove(); toast('The meeting’s sound is deleted'); } }, 'Delete the sound');
+        bar.append(h('div', 'The meeting’s sound is kept, locked, until you’ve checked this meeting, ', left, ' at the latest. It has no lines to hear again.'), h('div.row', { style: 'margin-top:8px' }, b));
+        bar.classList.remove('hidden');
+        return;
+      }
       const from = select(Object.keys(opts)[0], opts, () => {}, { 'aria-label': 'From this line' });
       from.style.maxWidth = '300px';
       const lang = langSelect(m.lang || S.lang, () => {}, {});
@@ -715,11 +747,32 @@ async function detail(arg) {
         toast(r.ok ? 'Saved as ' + r.name + ' in the meeting’s folder' : r.message, !r.ok);
         if (r.ok) { m.recordingFile = r.rel; showRecording(); keep.remove(); }
       } }, 'Save a copy (WAV)');
-      bar.append(h('div', m.recordingFile ? 'The recording stays in the meeting’s folder. Its locked working copy is deleted in ' : 'The meeting’s sound is kept for ', left, m.recordingFile ? '. Until then, wrong language from some point? Hear it again from' : ' more, then deleted. Wrong language from some point? Hear it again from'),
-        h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, from, h('span', 'in'), lang, again, keep), msg);
+      /* Done checking: right as it is, or right after the changes. Either way
+         the sound has done its job. */
+      let checking = false;
+      const checked = checkedLine(new Date().toISOString());
+      const doneBtn = st.untilChecked ? h('button.btn.green.sm', { onclick: async () => {
+        if (!confirm('Delete this meeting’s sound now? The transcript and notes stay; lines can’t be heard again after this.')) return;
+        doneBtn.disabled = true; checking = true;
+        const r = await api.sound.done(id).catch((e) => ({ ok: false, message: String(e.message || e) }));
+        if (!r.ok) { doneBtn.disabled = false; checking = false; msg.textContent = r.message || 'Couldn’t delete it.'; return; }
+        m.soundChecked = new Date().toISOString();
+        if (bar.isConnected) bar.replaceWith(checked);
+        toast('The meeting’s sound is deleted');
+      } }, 'Done checking: delete the sound') : null;
+      const lead = st.untilChecked
+        ? (m.recordingFile ? ['The recording stays in the meeting’s folder. Its locked working copy waits until you’ve checked this meeting, ', left, ' at the latest. Wrong language or speaker from some point? Hear it again from']
+          : ['The meeting’s sound is kept, locked, until you’ve checked this meeting, ', left, ' at the latest. Wrong language from some point? Hear it again from'])
+        : (m.recordingFile ? ['The recording stays in the meeting’s folder. Its locked working copy is deleted in ', left, '. Until then, wrong language from some point? Hear it again from']
+          : ['The meeting’s sound is kept for ', left, ' more, then deleted. Wrong language from some point? Hear it again from']);
+      bar.append(h('div', ...lead),
+        h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, from, h('span', 'in'), lang, again, keep), msg,
+        doneBtn ? h('div.row.sound-done', { style: 'gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px' }, doneBtn,
+          h('span.hint', 'When the transcript is right, changed or not. The transcript and notes stay.')) : null);
       bar.classList.remove('hidden');
       const offProg = api.sound.onProgress((e) => { if (!page.isConnected) { offProg(); return; } if (e.id === id) msg.textContent = 'Heard ' + e.done + ' of ' + e.total + '…'; });
-      const offGone = api.sound.onGone((e) => { if (!page.isConnected) { offGone(); return; } if (e.id === id) { bar.remove(); offGone(); } });
+      /* Gone: by Done checking (it can arrive before the button's answer), or its time ran out. */
+      const offGone = api.sound.onGone((e) => { if (!page.isConnected) { offGone(); return; } if (e.id === id) { if (checking) bar.replaceWith(checked); else bar.remove(); offGone(); } });
     })();
     return bar;
   }
@@ -1644,7 +1697,7 @@ async function settingsView(arg) {
 
   const POLICY = 'https://mycocoon.life/privacy#notes';
   page.append(h('h2.section', 'Privacy'), h('div.card.privacy-card',
-    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. A meeting’s sound is kept as you choose in Settings › Meetings: until 5 minutes after it ends (locked with a key that exists only in the app’s memory, then deleted), as a recording in the meeting’s folder, or not at all. The app sends Cocoon no analytics.'),
+    h('p', h('b', 'Your meetings stay on this computer. '), 'No bot joins the call. Transcripts, notes, pictures, people and voice prints are plain files in your meetings folder. A meeting’s sound is kept as you choose in Settings › Meetings: locked, until 5 minutes after it ends or until you’ve checked the meeting (a day at most), then deleted; as a recording in the meeting’s folder; or not at all. The app sends Cocoon no analytics.'),
     h('p', h('b', 'Who hears the audio is your choice. '), 'A model on this computer: nothing leaves it. Your own key: it goes straight to that service. Cocoon Cloud: it passes to our AI providers to be transcribed and written up, and isn’t stored.'),
     h('p', h('b', 'Cocoon keeps only what Cocoon Cloud needs: '), 'your email, name, access code and how many meetings you start each day. Your keys and calendar link stay encrypted on this computer.'),
     h('p.hint', 'Tell people when you’re taking notes. ', h('a', { href: POLICY, target: '_blank' }, 'Read the privacy policy'))));

@@ -1,6 +1,8 @@
 /* The meeting's kept sound (src/main/sound.js) on its own: it comes back
  * exactly from any moment, a stretch is never written twice, the file on
- * disk is locked, and it's deleted after the keep time.
+ * disk is locked, and it's deleted after the keep time. Kept until checked:
+ * it outlives the 5 minutes, gets through a quit only with its key sealed,
+ * comes back the same, and goes on Done checking or when its time is up.
  * Run: npm run test:sound */
 import { register } from 'node:module';
 /* sound.js asks Electron where the app's data lives: a stand-in answers. */
@@ -9,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'snd-'));
-process.env.COCOON_NOTES_SOUND_MS = '300'; process.env.COCOON_NOTES_TEST = '1';
+process.env.COCOON_NOTES_SOUND_MS = '300'; process.env.COCOON_NOTES_REVIEW_MS = '2500'; process.env.COCOON_NOTES_TEST = '1';
 process.env.STUB_USERDATA = tmp;
 const sound = await import('../src/main/sound.js');
 let fails = 0;
@@ -37,6 +39,61 @@ ok(!raw.subarray(0, 4000).equals(plain.subarray(0, 4000)), 'the file on disk isn
 sound.end(id);
 await new Promise((res) => setTimeout(res, 900));
 ok(!sound.has(id) && fs.readdirSync(path.join(tmp, 'sound')).length === 0, 'deleted after the keep time');
+
+/* ── kept until checked ── */
+const dirs = () => { try { return fs.readdirSync(path.join(tmp, 'sound')); } catch { return []; } };
+const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+let broken = false;
+const SECRET = Buffer.from('stand-in for the keychain');
+const xor = (b) => Buffer.from(b.map((x, i) => x ^ SECRET[i % SECRET.length]));
+sound.setSealer({
+  seal: async (t) => 'K' + xor(Buffer.from(t)).toString('base64'),
+  unseal: async (b) => { if (broken) throw new Error('keychain says no'); return xor(Buffer.from(String(b).slice(1), 'base64')).toString(); },
+});
+const c1 = 'check1';
+sound.begin(c1);
+for (let s = 0; s < 20; s++) sound.write(c1, 'them', s, a.subarray(s * RATE, (s + 1) * RATE));
+sound.setIndex(c1, [{ t: 3, dur: 4, src: 'them' }]);
+await sound.end(c1, { untilChecked: true });
+let st = sound.status(c1);
+ok(st.untilChecked && st.sealed && st.left > 2000, 'kept until checked: sealed, about 2.5 s to go (' + st.left + ' ms)');
+const meta = JSON.parse(fs.readFileSync(path.join(tmp, 'sound', dirs()[0], 'meta.json'), 'utf8'));
+ok(meta.key.startsWith('K') && Buffer.from(xor(Buffer.from(meta.key.slice(1), 'base64')).toString(), 'base64').length === 32, 'meta.json holds the key only as the keychain sealed it');
+await wait(500);
+ok(sound.has(c1), 'still kept after the 5-minute keep time');
+ok(sound.waiting().some((w) => w.id === c1), 'listed as waiting to be checked');
+sound.quit();
+ok(!sound.has(c1) && dirs().length === 1, 'a quit keeps the locked files, not the key in memory');
+const back = await sound.restore();
+ok(back.includes(c1) && sound.has(c1), 'the next start opens it again');
+const r2 = sound.read(c1, 'them', 4, 9);
+ok(r2.every((x, i) => x === a[4 * RATE + i]), 'it comes back exactly');
+ok(sound.index(c1).length === 1 && sound.index(c1)[0].src === 'them', 'with its lines');
+sound.done(c1);
+ok(!sound.has(c1) && dirs().length === 0, 'Done checking deletes it');
+
+const c2 = 'check2';
+sound.begin(c2); sound.write(c2, 'me', 0, a.subarray(0, RATE));
+await sound.end(c2, { untilChecked: true });
+sound.quit();
+broken = true;
+await sound.restore();
+ok(!sound.has(c2) && dirs().length === 0, 'if the keychain won’t open the key, it’s deleted');
+broken = false;
+
+const c3 = 'check3';
+sound.begin(c3); sound.write(c3, 'me', 0, a.subarray(0, RATE));
+await sound.end(c3, { untilChecked: true });
+await wait(2900);
+ok(!sound.has(c3) && dirs().length === 0, 'deleted when its time is up, unchecked');
+
+const c4 = 'check4';
+sound.setSealer(null);
+sound.begin(c4); sound.write(c4, 'me', 0, a.subarray(0, RATE));
+await sound.end(c4, { untilChecked: true });
+ok(sound.has(c4) && !sound.status(c4).sealed, 'no keychain: kept while the app runs');
+sound.quit();
+ok(dirs().length === 0, 'and deleted on quit');
 console.log(fails ? fails + ' failed' : 'all passed');
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(fails ? 1 : 0);

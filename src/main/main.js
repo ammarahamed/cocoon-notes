@@ -10,7 +10,7 @@
  *   engine  hidden; runs Whisper on this computer when a local model is used
  */
 import { app, BrowserWindow, ipcMain, protocol, net, session, desktopCapturer, screen, shell, dialog,
-  Tray, Menu, nativeImage, Notification, systemPreferences, globalShortcut, clipboard } from 'electron';
+  Tray, Menu, nativeImage, Notification, systemPreferences, globalShortcut, clipboard, safeStorage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
@@ -24,7 +24,7 @@ import * as sys from './system.js';
 import * as sound from './sound.js';
 import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable, recordKey } from './hotkeys.js';
 import { NOTE_TEMPLATES } from '../shared/_notetaker_templates.js';
-import { recordingMode } from '../shared/consent.js';
+import { recordingMode, untilChecked } from '../shared/consent.js';
 import * as people from './people.js';
 import * as insights from './insights.js';
 import * as sync from './sync.js';
@@ -424,7 +424,7 @@ async function startMeeting({ title, lang, template, ...more }) {
   /* Recording, as chosen in Settings, noted on the meeting (it's what the
      consent message said): the sound is kept, locked, unless it's off. */
   const soundMode = recordingMode(s);
-  lib.update(m.id, { soundMode });
+  lib.update(m.id, { soundMode, soundUntil: untilChecked(s) ? 'checked' : 'minutes' });
   meeting = { id: m.id, started: Date.now(), lang: m.lang, template: m.template, title: m.title, shots: 0, autoShot: null, soundMode };
   if (soundMode !== 'off') { try { sound.begin(m.id); } catch (e) { console.error('[cocoon-notes] sound not kept:', e.message); } }
   const startMin = !!(s.dock && s.dock.startMin), existed = !!(win.panel && !win.panel.isDestroyed());
@@ -445,7 +445,7 @@ async function endMeeting() {
   stopAutoShots();
   const duration = Math.round((Date.now() - meeting.started) / 1000);
   lib.update(id, { ended: new Date().toISOString(), duration });
-  sound.end(id);
+  sound.end(id, { untilChecked: lib.get(id).soundUntil === 'checked' }).catch(() => {});
   /* "Keep a recording": the WAV is written once the stop has gone through. */
   if (sound.has(id) && lib.get(id).soundMode === 'keep') setTimeout(() => { try { keepRecording(id); } catch (e) { console.error('[cocoon-notes] recording not saved:', e.message); } }, 50);
   meeting = null;
@@ -769,6 +769,16 @@ ipcMain.on('sound:write', (_, { id, who, at, pcm }) => {
 });
 ipcMain.on('sound:index', (_, { id, lines }) => sound.setIndex(id, lines));
 ipcMain.handle('sound:status', (_, id) => sound.status(id));
+ipcMain.handle('sound:waiting', () => sound.waiting());
+/* Done checking: the transcript is right (changed or not), so the sound
+   kept until checked goes now. */
+ipcMain.handle('sound:done', (_, id) => {
+  if (meeting && meeting.id === id) return { ok: false, message: 'Stop the meeting first.' };
+  if (!sound.has(id)) return { ok: true, gone: true };
+  sound.done(id);
+  try { lib.update(id, { soundChecked: new Date().toISOString() }); } catch { /* meeting deleted */ }
+  return { ok: true };
+});
 ipcMain.handle('sound:read', (_, { id, who, from, to }) => (sound.has(id) ? sound.read(id, who, from, to) : null));
 /* Both inputs mixed into recording/Recording.wav in the meeting's folder,
    which the meeting's page can play. */
@@ -801,7 +811,7 @@ const SOUND_NOISE = /^[[(]?(inaudible|silence|no speech|music|noise|background n
 const soundJobs = new Map();
 ipcMain.handle('sound:stop', (_, id) => { const j = soundJobs.get(id); if (j) j.stop = true; return true; });
 ipcMain.handle('sound:rehear', async (_, { id, from, lang }) => {
-  if (!sound.has(id)) return { ok: false, message: 'The sound of this meeting isn’t kept any more: it goes 5 minutes after the meeting ends.' };
+  if (!sound.has(id)) return { ok: false, message: 'The sound of this meeting isn’t kept any more.' };
   if (soundJobs.has(id)) return { ok: false, message: 'Already hearing it again.' };
   const raw = String(lib.get(id).transcript || '').split('\n');
   const idx = sound.index(id).slice().sort((a, b) => a.t - b.t);
@@ -1432,14 +1442,22 @@ ipcMain.handle('whisper:remove', async (_, model) => {
 app.on('second-instance', () => createHome());
 app.on('activate', () => createHome());
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => { stopHotkeys(); sound.clearAll(); });
+app.on('will-quit', () => {
+  stopHotkeys();
+  const stays = sound.quit();
+  if (process.env.COCOON_NOTES_TEST === '1') console.log('[cocoon-notes] quit: ' + stays + ' sound(s) kept until checked');
+});
 app.on('window-all-closed', () => { /* stay in the tray */ });
 
 app.whenReady().then(async () => {
   try { notePerms(); } catch { /* not a Mac, or no answer */ }
-  /* No meeting runs yet, so no kept sound can be wanted: anything a crash
-     left behind goes (it was locked with a key that's gone anyway). */
-  sound.clearAll();
+  /* No meeting runs yet. A sound kept until checked comes back if its key
+     opens; anything else a crash left behind goes (its key is gone). */
+  sound.setSealer({
+    seal: async (text) => ((await safeStorage.isAsyncEncryptionAvailable()) ? (await safeStorage.encryptStringAsync(text)).toString('base64') : ''),
+    unseal: async (b64) => (await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'))).result,
+  });
+  try { await sound.restore(); } catch { sound.clearAll(); }
   sound.whenGone((id) => broadcast('sound:gone', { id }));
   try { recordings.markStopped(); } catch { /* no meetings folder yet */ }
   try { lib.tighten(); } catch { /* no meetings folder yet */ }

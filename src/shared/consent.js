@@ -4,17 +4,23 @@
  * it; otherwise an AI service (Cocoon Cloud or the user's own key) gets what's
  * said. A message the user wrote themself is used as they wrote it. */
 
-/* Recording (Settings › Meetings, two switches: Keep the sound for 5 minutes
- * after, and Save a recording):
+/* Recording (Settings › Meetings, two switches: Keep the sound after the
+ * meeting, and Save a recording):
  *   off    the sound is held only while it's turned into words;
- *   brief  kept, locked, until 5 minutes after the meeting so a line can be
- *          heard again, then deleted (the default);
+ *   brief  kept, locked, after the meeting so a line can be heard again, then
+ *          deleted (the default);
  *   keep   also saved as a WAV in the meeting's folder when it ends.
+ * How long the locked sound stays (`soundUntil`): 'minutes', 5 minutes after
+ * the meeting (the default), or 'checked', until you press Done checking on
+ * the meeting's page, 24 hours at most.
  * Every default message says which one is on. */
 export const recordingMode = (s) => {
   const r = s && s.recording;
   return r === 'off' || r === 'keep' ? r : 'brief';
 };
+export const untilChecked = (s) => recordingMode(s) !== 'off' && !!s && s.soundUntil === 'checked';
+/* Which wording: 'review' is brief, kept until checked. */
+const wording = (s) => (recordingMode(s) === 'brief' && untilChecked(s) ? 'review' : recordingMode(s));
 
 export const CONSENT_LOCAL = 'Quick heads-up: I’m taking notes with Cocoon Notes. No bot joins the call. It runs on my own computer, so the audio doesn’t leave it, and I don’t keep a recording. Is that OK with everyone?';
 
@@ -24,11 +30,13 @@ const CHAT = {
   local: {
     off: CONSENT_LOCAL,
     brief: 'Quick heads-up: I’m taking notes with Cocoon Notes. No bot joins the call. It runs on my own computer, so the audio doesn’t leave it, and it’s deleted a few minutes after the call. Is that OK with everyone?',
+    review: 'Quick heads-up: I’m taking notes with Cocoon Notes. No bot joins the call. It runs on my own computer, so the audio doesn’t leave it, and it’s deleted once I’ve checked the notes, within a day. Is that OK with everyone?',
     keep: 'Quick heads-up: I’m taking notes with Cocoon Notes and recording the call. No bot joins it. It runs on my own computer, so the audio doesn’t leave it. Is that OK with everyone?',
   },
   service: {
     off: CONSENT_SERVICE,
     brief: 'Quick heads-up: I’m taking notes with Cocoon Notes. No bot joins the call. An AI service turns what’s said into notes for me, and the audio is deleted a few minutes after the call. Is that OK with everyone?',
+    review: 'Quick heads-up: I’m taking notes with Cocoon Notes. No bot joins the call. An AI service turns what’s said into notes for me, and the audio is deleted once I’ve checked them, within a day. Is that OK with everyone?',
     keep: 'Quick heads-up: I’m taking notes with Cocoon Notes and recording the call. No bot joins it. An AI service turns what’s said into notes for me. Is that OK with everyone?',
   },
 };
@@ -39,7 +47,7 @@ export const CONSENT_OLD = 'Quick heads-up: I take notes with Cocoon Notes on my
 
 export const allLocal = (s) => !!s && s.hear === 'local' && s.write === 'local';
 
-export const consentDefault = (s) => CHAT[allLocal(s) ? 'local' : 'service'][recordingMode(s)];
+export const consentDefault = (s) => CHAT[allLocal(s) ? 'local' : 'service'][wording(s)];
 const CHAT_ALL = new Set([CONSENT_OLD, ...Object.values(CHAT.local), ...Object.values(CHAT.service)]);
 
 /* What to copy: the user's own message, or the default for their engines. */
@@ -76,16 +84,18 @@ const SPOKEN = {
   local: {
     off: SPOKEN_LOCAL,
     brief: 'Cocoon Notes is taking notes of this meeting, on this computer only. The audio is deleted a few minutes after the meeting. If anyone minds, please say so now.',
+    review: 'Cocoon Notes is taking notes of this meeting, on this computer only. The audio is deleted once the notes are checked, within a day. If anyone minds, please say so now.',
     keep: 'Cocoon Notes is taking notes of this meeting, on this computer only, and recording the audio. If anyone minds, please say so now.',
   },
   service: {
     off: SPOKEN_SERVICE,
     brief: 'Cocoon Notes is taking notes of this meeting. An AI service turns what’s said into notes, and the audio is deleted a few minutes after the meeting. If anyone minds, please say so now.',
+    review: 'Cocoon Notes is taking notes of this meeting. An AI service turns what’s said into notes, and the audio is deleted once the notes are checked, within a day. If anyone minds, please say so now.',
     keep: 'Cocoon Notes is taking notes of this meeting and recording the audio. An AI service turns what’s said into notes. If anyone minds, please say so now.',
   },
 };
 const SPOKEN_ALL = new Set([...Object.values(SPOKEN.local), ...Object.values(SPOKEN.service)]);
-export const spokenDefault = (s) => SPOKEN[allLocal(s) ? 'local' : 'service'][recordingMode(s)];
+export const spokenDefault = (s) => SPOKEN[allLocal(s) ? 'local' : 'service'][wording(s)];
 /* Every default, for tests: none may read as someone saying no. */
 export const ALL_DEFAULTS = { chat: [...CHAT_ALL], spoken: [...SPOKEN_ALL] };
 
