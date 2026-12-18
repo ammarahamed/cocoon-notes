@@ -251,6 +251,35 @@ export function setIndex(id, lines) {
   if (e.ended && e.review) persist(id, e);
 }
 export const index = (id) => (kept.get(id) || {}).index || [];
+/* Lines found later (missed.js) join the index, so they can be heard again too. */
+export function addIndex(id, lines) {
+  const e = kept.get(id);
+  if (!e || !Array.isArray(lines) || !lines.length) return;
+  e.index = e.index.concat(lines.map((l) => ({ t: Number(l.t) || 0, from: Number(l.from ?? l.t) || 0, dur: Math.min(120, Math.max(0, Number(l.dur) || 0)), src: TRACKS.has(l.src) ? l.src : 'me' }))).slice(-20000);
+  if (e.ended && e.review) persist(id, e);
+}
+
+/* How loud each 50 ms of one input is (RMS), read a minute at a time so a
+   long meeting doesn't hold up the app. null when that input wasn't kept. */
+export async function loudness(id, who) {
+  const e = kept.get(id);
+  const t = e && e.tracks[who];
+  if (!t || !t.size) return null;
+  const FR = RATE / 20;
+  const start = t.base / 2 / RATE, end = (t.base + t.size) / 2 / RATE;
+  const rms = new Float32Array(Math.ceil(((end - start) * RATE) / FR));
+  let k = 0;
+  for (let s = start; s < end && kept.has(id); s += 60) {
+    const pcm = read(id, who, s, Math.min(end, s + 60));
+    for (let i = 0; i + FR <= pcm.length || (i < pcm.length && k < rms.length); i += FR) {
+      let sum = 0; const z = Math.min(pcm.length, i + FR);
+      for (let j = i; j < z; j++) sum += pcm[j] * pcm[j];
+      if (k < rms.length) rms[k++] = Math.sqrt(sum / Math.max(1, z - i));
+    }
+    await new Promise((res) => setImmediate(res));
+  }
+  return { start, rms };
+}
 
 /* A WAV file's 44-byte header. */
 export function wavHeader(bytes, rate = RATE) {

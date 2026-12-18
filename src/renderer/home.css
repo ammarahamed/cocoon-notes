@@ -666,5 +666,7 @@ input.cal-me { max-width: 280px; }
 .sound-bar b { font-variant-numeric: tabular-nums; }
 .sound-bar.checked { color: var(--soft-ink); }
 .sound-done { border-top: 1px dashed var(--line); padding-top: 10px; }
+.sound-missed { border-top: 1px dashed var(--line); padding-top: 10px; display: grid; gap: 8px; }
+.found-tag { margin-left: 8px; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--amber-soft); color: var(--amber-ink); border: 1px solid var(--amber-line); white-space: nowrap; }
 .rec-file { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
 .rec-file audio { flex: 1; min-width: 0; height: 34px; }

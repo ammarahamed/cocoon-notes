@@ -25,6 +25,7 @@ import * as sound from './sound.js';
 import { setupHotkeys, stopHotkeys, cancel as cancelDictation, isRecording, defaultHoldKey, hookAvailable, recordKey } from './hotkeys.js';
 import { NOTE_TEMPLATES } from '../shared/_notetaker_templates.js';
 import { recordingMode, untilChecked } from '../shared/consent.js';
+import * as missed from './missed.js';
 import * as people from './people.js';
 import * as insights from './insights.js';
 import * as sync from './sync.js';
@@ -850,6 +851,70 @@ ipcMain.handle('sound:rehear', async (_, { id, from, lang }) => {
     if (changed) lib.writeFile(id, 'transcript.md', raw.join('\n'));
   }
   return { ok: true, total, changed, failed, stopped: job.stop, why };
+});
+
+/* Find what was missed (missed.js): speech in the kept sound that no saved
+   line covers. Finding it is local; only those stretches are heard again. */
+async function findGaps(id) {
+  const raw = String(lib.get(id).transcript || '').split('\n');
+  const covered = missed.coverage(sound.index(id), raw.map(missed.timeOf).filter((t) => t != null));
+  const out = [];
+  for (const src of ['them', 'me']) {
+    const L = await sound.loudness(id, src);
+    if (!L) continue;
+    const thr = missed.threshold(L.rms);
+    if (!Number.isFinite(thr)) continue;
+    for (const r of missed.missedRuns(L.rms, L.start, thr, covered)) out.push({ ...r, src });
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+ipcMain.handle('sound:gaps', async (_, id) => {
+  if (!sound.has(id) || (meeting && meeting.id === id)) return { ok: false, gaps: [] };
+  try {
+    const gaps = await findGaps(id);
+    return { ok: true, gaps: gaps.map((g) => ({ from: +g.from.toFixed(2), to: +g.to.toFixed(2), voiced: g.voiced, src: g.src })) };
+  } catch (e) { return { ok: false, gaps: [], message: e.message }; }
+});
+ipcMain.handle('sound:missed', async (_, { id, lang }) => {
+  if (!sound.has(id)) return { ok: false, message: 'The sound of this meeting isn’t kept any more.' };
+  if (meeting && meeting.id === id) return { ok: false, message: 'Stop the meeting first.' };
+  if (soundJobs.has(id)) return { ok: false, message: 'Already hearing it again.' };
+  const job = { stop: false };
+  soundJobs.set(id, job);
+  try {
+    const queue = missed.pieces(await findGaps(id)).slice(0, 60);
+    const total = queue.length;
+    const m0 = lib.get(id);
+    const raw = String(m0.transcript || '').split('\n');
+    const idx = sound.index(id);
+    const found = [];
+    let done = 0, failed = 0, why = '';
+    const next = async () => {
+      while (queue.length && !job.stop && sound.has(id)) {
+        const g = queue.shift();
+        try {
+          const r = await engines.hear({ wav: sound.toWav(sound.read(id, g.src, g.from, g.to)), lang: lang || m0.lang, purpose: 'refine' });
+          const text = String(r.text || '').replace(/\s+/g, ' ').trim();
+          if (r.engine === 'none') { failed++; why = why || r.note || ''; }
+          else if (!missed.isNothing(text)) {
+            const near = raw.filter((x) => { const t = missed.timeOf(x); return t != null && Math.abs(t - g.from) <= 8; }).map(missed.textOf)
+              .concat(found.filter((f) => Math.abs(f.t - g.from) <= 8).map((f) => f.text));
+            if (!missed.isRepeat(text, near)) found.push({ t: g.from, from: g.from, dur: g.to - g.from, src: g.src, who: missed.labelFor(raw, idx, g.src, g.from), text });
+          }
+        } catch (e) { failed++; why = why || e.message; if (['quota', 'bad_code', 'not_approved', 'no_key', 'keys_locked', 'offline'].includes(e.code)) job.stop = true; }
+        done++;
+        broadcast('sound:progress', { id, done, total: done + queue.length });
+      }
+    };
+    await Promise.all([next(), next()]);
+    if (found.length) {
+      lib.writeFile(id, 'transcript.md', missed.insertLines(raw, found).join('\n'));
+      sound.addIndex(id, found);
+      lib.update(id, { soundFound: (lib.get(id).soundFound || []).concat(found.map((f) => ({ t: Math.floor(f.t), src: f.src }))) });
+    }
+    return { ok: true, total, found: found.sort((a, b) => a.t - b.t).map((f) => ({ t: Math.floor(f.t), who: f.who, text: f.text })), failed, why, stopped: job.stop };
+  } catch (e) { return { ok: false, message: e.message }; }
+  finally { soundJobs.delete(id); }
 });
 
 /* Live words (live.js): the panel streams each input and gets words back

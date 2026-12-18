@@ -14,6 +14,7 @@
  * 4) so a test can check nothing is lost or doubled.
  *
  * MOCK_LIVE_REFUSE=quota makes every token request fail that way;
+ * MOCK_LIVE_SKIP=2,3 answers those commits with nothing (speech missed);
  * MOCK_LIVE_DROP=<seconds> closes each connection after that much audio;
  * MOCK_LIVE_MUTE=1 takes the audio and never answers; MOCK_LIVE_MUTE_AFTER=<s>
  * stops answering after that much audio. MOCK_LIVE_HINDI=1 answers in
@@ -39,6 +40,7 @@ const TANGLISH = process.env.MOCK_LIVE_TANGLISH === '1';   // English heard as T
 const REFINE_FAIL_FIRST = Number(process.env.MOCK_REFINE_FAIL_FIRST || 0);
 const REFUSE_LANGS = process.env.MOCK_LIVE_REFUSE_LANGS === '1';
 const OFFLINE_FIRST = Number(process.env.MOCK_OFFLINE_FIRST || 0);
+const SKIP = new Set(String(process.env.MOCK_LIVE_SKIP || '').split(',').filter(Boolean).map(Number));   // these commits come back empty: speech that was missed
 let dropped = 0;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 let tokens = 0, connections = 0;
@@ -144,7 +146,8 @@ server.on('upgrade', (req, socket) => {
       if (i) words.push({ text: ' ', start: w.start, end: w.start, type: 'spacing' });
       words.push({ text: w.text, start: Math.round(w.start * 1000) / 1000, end: Math.round(w.end * 1000) / 1000, type: 'word', logprob: -0.1 });
     });
-    const text = seg.words.map((w) => w.text).join(' ');
+    const text = SKIP.has(stats.commits) ? '' : seg.words.map((w) => w.text).join(' ');
+    if (!text) words.length = 0;
     say({ message_type: 'committed_transcript', text });
     setTimeout(() => say({ message_type: 'committed_transcript_with_timestamps', text, language_code: HINDI ? 'hin' : TANGLISH ? 'tam' : 'en', words }), 30);
     info.stretches++;

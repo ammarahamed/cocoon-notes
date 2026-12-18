@@ -76,7 +76,7 @@ contextBridge.exposeInMainWorld('cocoon', {
   sound: {
     write: (d) => ipcRenderer.send('sound:write', d), index: (d) => ipcRenderer.send('sound:index', d),
     status: invoke('sound:status'), read: invoke('sound:read'), save: invoke('sound:save'),
-    rehear: invoke('sound:rehear'), stop: invoke('sound:stop'), forget: invoke('sound:forget'), done: invoke('sound:done'), waiting: invoke('sound:waiting'), onProgress: on('sound:progress'), onGone: on('sound:gone'),
+    rehear: invoke('sound:rehear'), stop: invoke('sound:stop'), forget: invoke('sound:forget'), done: invoke('sound:done'), waiting: invoke('sound:waiting'), gaps: invoke('sound:gaps'), missed: invoke('sound:missed'), onProgress: on('sound:progress'), onGone: on('sound:gone'),
   },
   perms: { get: invoke('perms:get'), ask: invoke('perms:ask'), renew: invoke('perms:renew') },
   hotkeys: { apply: invoke('hotkeys:apply') },

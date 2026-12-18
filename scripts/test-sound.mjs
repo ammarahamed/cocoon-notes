@@ -94,6 +94,33 @@ await sound.end(c4, { untilChecked: true });
 ok(sound.has(c4) && !sound.status(c4).sealed, 'no keychain: kept while the app runs');
 sound.quit();
 ok(dirs().length === 0, 'and deleted on quit');
+/* ── find what was missed ── */
+const missed = await import('../src/main/missed.js');
+const mid = 'gaps1';
+sound.setSealer(null);
+sound.begin(mid);
+// 60 s of the other side: soft room noise, speech-like bursts at 5-9 s (has a line), 20-23 s (missed), 40-41.5 s (missed), 50-50.3 s (a click, too short)
+const noise = () => Math.round((Math.random() - 0.5) * 120);
+const track = Int16Array.from({ length: 60 * RATE }, (_, i) => {
+  const t = i / RATE;
+  const loud = (t >= 5 && t < 9) || (t >= 20 && t < 23) || (t >= 40 && t < 41.5) || (t >= 50 && t < 50.3);
+  return noise() + (loud ? Math.round(6000 * Math.sin(2 * Math.PI * 220 * t) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 3 * t))) : 0);
+});
+for (let s = 0; s < 60; s++) sound.write(mid, 'them', s, track.subarray(s * RATE, (s + 1) * RATE));
+sound.setIndex(mid, [{ t: 5, from: 5, dur: 4, src: 'them' }]);
+await sound.end(mid);
+const L = await sound.loudness(mid, 'them');
+const thr = missed.threshold(L.rms);
+const runs = missed.missedRuns(L.rms, L.start, thr, missed.coverage(sound.index(mid), [5]));
+ok(runs.length === 2 && Math.abs(runs[0].from - 19.8) < 0.3 && Math.abs(runs[1].from - 39.8) < 0.3, 'finds the two missed stretches, not the covered one or the click (' + runs.map((r) => r.from.toFixed(1) + '–' + r.to.toFixed(1)).join(', ') + ')');
+ok(missed.pieces([{ from: 0, to: 60, src: 'me' }]).length === 3, 'a long stretch is heard in pieces');
+ok(missed.isNothing('Thank you.') && missed.isNothing('[inaudible]') && missed.isNothing('um') && !missed.isNothing('Send the deck by Friday'), 'noise and phantom words aren’t lines');
+ok(missed.isRepeat('we will send the deck friday', ['Okay, we will send the deck on Friday then']) && !missed.isRepeat('the budget is approved', ['we will send the deck']), 'a line already said close by is a repeat');
+const tr = ['[00:05] Nimal: hello all', '[00:30] Me: next item', ''];
+ok(missed.labelFor(tr, [{ t: 5, src: 'them' }, { t: 30, src: 'me' }], 'them', 20) === 'Nimal' && missed.labelFor(tr, [], 'me', 20) === 'Me', 'found lines take the nearest speaker from the same input');
+const ins = missed.insertLines(tr, [{ t: 20.4, who: 'Nimal', text: 'the budget is approved' }, { t: 45, who: 'Me', text: 'thanks' }]);
+ok(ins[1] === '[00:20] Nimal: the budget is approved' && ins[3] === '[00:45] Me: thanks' && ins.length === 5, 'found lines go in at their time');
+sound.drop(mid);
 console.log(fails ? fails + ' failed' : 'all passed');
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(fails ? 1 : 0);

@@ -712,12 +712,51 @@ async function detail(arg) {
         const t = String(Number(x[1]) * 60 + Number(x[2]));
         if (!(t in opts)) opts[t] = x[1] + ':' + x[2] + '  ' + x[3] + ': ' + x[4].slice(0, 40) + (x[4].length > 40 ? '…' : '');
       }
+      /* Find what was missed: speech in the kept sound that no line covers.
+         Finding it is local and free; Hear them sends only those stretches. */
+      let busyMissed = false;
+      const mmss = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+      const missedRow = (langOf) => {
+        const row = h('div.sound-missed.hidden');
+        const say = h('span'), out = h('span.hint');
+        (async () => {
+          const r = await api.sound.gaps(id).catch(() => null);
+          if (!r || !r.ok || !r.gaps.length || !page.isConnected) return;
+          const ts = [...new Set(r.gaps.map((g) => mmss(g.from)))];
+          say.textContent = (ts.length === 1 ? 'Someone spoke but nothing was written at ' : ts.length + ' times someone spoke but nothing was written: ') + ts.slice(0, 5).join(', ') + (ts.length > 5 ? ' and ' + (ts.length - 5) + ' more' : '') + '.';
+          const rw = h('button.btn.sm', { onclick: async () => {
+            rw.disabled = true; out.textContent = 'Writing the notes again…';
+            const n = await api.meeting.notes({ id, template: m.template || S.template });
+            if (!n.ok) { rw.disabled = false; out.textContent = n.message || 'Couldn’t write the notes'; return; }
+            notes = n.notes; out.textContent = 'The notes are written again with the found lines.'; show('notes');
+          } }, 'Rewrite the notes');
+          const go = h('button.btn.green.sm', { onclick: async () => {
+            go.disabled = true; busyMissed = true; out.textContent = 'Listening to them…';
+            const off = api.sound.onProgress((e) => { if (e.id === id) out.textContent = 'Heard ' + e.done + ' of ' + e.total + '…'; });
+            const res = await api.sound.missed({ id, lang: langOf() }).catch((e) => ({ ok: false, message: String(e.message || e) }));
+            off(); busyMissed = false;
+            if (!res.ok) { go.disabled = false; out.textContent = res.message || 'Couldn’t hear them.'; return; }
+            const failed = res.failed ? res.failed + ' couldn’t be heard' + (res.why ? ' (' + res.why + ')' : '') + '.' : '';
+            if (!res.found.length) { say.textContent = res.failed && res.failed === res.total ? 'Those stretches couldn’t be heard.' : 'Nothing more was said there: only noise.'; go.remove(); out.textContent = failed; return; }
+            m = await api.meeting.get(id);
+            if (current === 'transcript') show('transcript');
+            say.textContent = 'Found ' + res.found.length + ' missed line' + (res.found.length === 1 ? '' : 's') + ', now in the transcript: ' + res.found.map((f) => mmss(f.t)).join(', ') + '.';
+            go.replaceWith(rw);
+            out.textContent = failed;
+          } }, 'Hear them');
+          row.append(h('div', say), h('div.row', { style: 'gap:10px;align-items:center;flex-wrap:wrap' }, go, out));
+          row.classList.remove('hidden');
+          bar.classList.remove('hidden');
+        })();
+        return row;
+      };
       if (!Object.keys(opts).length) {
-        /* No lines to hear again, but a sound kept until checked still needs its Done. */
-        if (!st.untilChecked) return;
-        const b = h('button.btn.green.sm', { onclick: async () => { b.disabled = true; await api.sound.done(id).catch(() => {}); bar.remove(); toast('The meeting’s sound is deleted'); } }, 'Delete the sound');
-        bar.append(h('div', 'The meeting’s sound is kept, locked, until you’ve checked this meeting, ', left, ' at the latest. It has no lines to hear again.'), h('div.row', { style: 'margin-top:8px' }, b));
-        bar.classList.remove('hidden');
+        /* No lines at all: the sound may still hold what was said. */
+        const b = st.untilChecked ? h('button.btn.green.sm', { onclick: async () => { b.disabled = true; await api.sound.done(id).catch(() => {}); bar.remove(); toast('The meeting’s sound is deleted'); } }, 'Delete the sound') : null;
+        bar.append(st.untilChecked ? h('div', 'No lines were written, but the meeting’s sound is kept, locked, until you’ve checked it, ', left, ' at the latest.')
+          : h('div', 'No lines were written, but the meeting’s sound is kept for ', left, ' more.'),
+        missedRow(() => m.lang || S.lang), b ? h('div.row', { style: 'margin-top:8px' }, b) : null);
+        if (st.untilChecked) bar.classList.remove('hidden');
         return;
       }
       const from = select(Object.keys(opts)[0], opts, () => {}, { 'aria-label': 'From this line' });
@@ -767,10 +806,11 @@ async function detail(arg) {
           : ['The meeting’s sound is kept for ', left, ' more, then deleted. Wrong language from some point? Hear it again from']);
       bar.append(h('div', ...lead),
         h('div.row', { style: 'gap:8px;align-items:center;flex-wrap:wrap' }, from, h('span', 'in'), lang, again, keep), msg,
+        missedRow(() => lang.value),
         doneBtn ? h('div.row.sound-done', { style: 'gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px' }, doneBtn,
           h('span.hint', 'When the transcript is right, changed or not. The transcript and notes stay.')) : null);
       bar.classList.remove('hidden');
-      const offProg = api.sound.onProgress((e) => { if (!page.isConnected) { offProg(); return; } if (e.id === id) msg.textContent = 'Heard ' + e.done + ' of ' + e.total + '…'; });
+      const offProg = api.sound.onProgress((e) => { if (!page.isConnected) { offProg(); return; } if (e.id === id && !busyMissed) msg.textContent = 'Heard ' + e.done + ' of ' + e.total + '…'; });
       /* Gone: by Done checking (it can arrive before the button's answer), or its time ran out. */
       const offGone = api.sound.onGone((e) => { if (!page.isConnected) { offGone(); return; } if (e.id === id) { if (checking) bar.replaceWith(checked); else bar.remove(); offGone(); } });
     })();
@@ -779,12 +819,15 @@ async function detail(arg) {
   function transcriptPane() {
     const pre = h('div.transcript-view');
     const lines = m.transcript.split('\n').filter(Boolean);
+    const foundAt = new Set((m.soundFound || []).map((f) => f.t));
     if (!lines.length) pre.append(h('p.hint', 'No transcript.'));
     for (const l of lines) {
       const x = l.match(/^\[(\d+):(\d{2})\]\s+([^:\n]{1,80}?):\s?(.*)$/);
       if (!x) { pre.append(l, '\n'); continue; }
       const who = x[3], cls = who === 'Me' ? 'me' : who === 'Them' ? 'them' : 'who';
-      pre.append(h('span.tline', { 'data-t': String(Number(x[1]) * 60 + Number(x[2])) }, h('span.ts', x[1] + ':' + x[2] + '  '), h('span.' + cls, who + ': '), x[4]), '\n');
+      const t = Number(x[1]) * 60 + Number(x[2]);
+      pre.append(h('span.tline', { 'data-t': String(t) }, h('span.ts', x[1] + ':' + x[2] + '  '), h('span.' + cls, who + ': '), x[4],
+        foundAt.has(t) ? h('span.found-tag', { title: 'Missed at first, found later in the meeting’s kept sound' }, 'found later') : null), '\n');
     }
     return h('div', h('div.toolbar', h('button.btn.sm', { onclick: () => api.file.save({ name: fname('txt').replace('.txt', ' transcript.txt'), data: m.transcript, filters: [{ name: 'Text', extensions: ['txt'] }] }) }, 'Save transcript')), pre);
   }
